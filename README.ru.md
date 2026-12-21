@@ -41,10 +41,21 @@
 
 ## Установка и быстрый старт
 
-### Arch Linux (`PKGBUILD`)
+### Готовые сборки из релизов (рекомендуется)
+
+Скачайте последнюю версию со страницы [GitHub Releases](https://github.com/SupremeFemboy/animeshield/releases/latest):
+
+| Платформа / дистрибутив | Пакет | Команда установки |
+|---|---|---|
+| Arch Linux | `animeshield-<ver>-1-x86_64.pkg.tar.zst` | `sudo pacman -U animeshield-*.pkg.tar.zst` |
+| Debian / Ubuntu | `animeshield_<ver>_amd64.deb` | `sudo apt install ./animeshield_*_amd64.deb` |
+| Fedora / openSUSE / RHEL | `animeshield-<ver>-1.x86_64.rpm` | `sudo dnf install ./animeshield-*.rpm` |
+| Windows (x86_64) | `animeshield-windows-x86_64.exe` | Запустите исполняемый файл напрямую |
+
+### Сборка из исходников — Arch Linux (`PKGBUILD`)
 
 ```bash
-git clone https://github.com/RustBlyat/animeshield
+git clone https://github.com/SupremeFemboy/animeshield
 cd animeshield
 makepkg -si
 ```

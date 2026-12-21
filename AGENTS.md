@@ -60,6 +60,10 @@ cargo build --release
 - **Always bump the version** in both `Cargo.toml` (`version`) and `PKGBUILD` (`pkgver`) when making changes to the application.
 - Keep `Cargo.lock` in sync when `Cargo.toml` version changes (running `cargo check` or `cargo test` updates it automatically).
 - `PKGBUILD` sets `BUILDDIR="$startdir/target/makepkg"` when invoked from the repo root so `makepkg` never touches `src/`.
+- **CI & Releases (`.github/workflows/build.yml`):**
+  - Builds Arch (`.pkg.tar.zst`), Debian/Ubuntu (`.deb`), Fedora/RHEL/openSUSE (`.rpm`), and Windows (`.exe`) packages using Node.js 24 actions (`actions/checkout@v6`, `actions/upload-artifact@v6`, `actions/download-artifact@v7`, `softprops/action-gh-release@v3`).
+  - **Only triggers on `v*` tag pushes or manual `workflow_dispatch`** — ordinary pushes to `main` do not rebuild.
+  - To publish a new release: bump `Cargo.toml`, `Cargo.lock`, and `PKGBUILD`, commit, push `main`, then create and push the matching tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
 
 ## UI & Layout Conventions (`src/app.rs`, `src/glass.rs`, `src/theme.rs`, `src/icons.rs`, `src/marquee.rs`)
 

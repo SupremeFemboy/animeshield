@@ -41,10 +41,21 @@ Closing the window only closes the GUI while keeping your tray icon and VPN tunn
 
 ## Installation & Quick Start
 
-### Arch Linux (`PKGBUILD`)
+### Prebuilt Releases (Recommended)
+
+Download the latest release from [GitHub Releases](https://github.com/SupremeFemboy/animeshield/releases/latest):
+
+| Platform / Distro | Package | Install command |
+|---|---|---|
+| Arch Linux | `animeshield-<ver>-1-x86_64.pkg.tar.zst` | `sudo pacman -U animeshield-*.pkg.tar.zst` |
+| Debian / Ubuntu | `animeshield_<ver>_amd64.deb` | `sudo apt install ./animeshield_*_amd64.deb` |
+| Fedora / openSUSE / RHEL | `animeshield-<ver>-1.x86_64.rpm` | `sudo dnf install ./animeshield-*.rpm` |
+| Windows (x86_64) | `animeshield-windows-x86_64.exe` | Run the executable directly |
+
+### Build from Source — Arch Linux (`PKGBUILD`)
 
 ```bash
-git clone https://github.com/RustBlyat/animeshield
+git clone https://github.com/SupremeFemboy/animeshield
 cd animeshield
 makepkg -si
 ```
