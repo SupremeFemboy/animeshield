@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ConnectionState, LogEntry, LogLevel, Node, RouteRule, TunnelMode, default_nodes, default_rules,
+    ConnectionState, LogEntry, LogLevel, Node, RouteRule, TunnelMode, default_rules,
 };
 use crate::storage::{self, PersistedState};
 use crate::tray::{TrayCmd, TrayController};
@@ -402,12 +402,7 @@ impl DaemonState {
         let old_xray_path = self.saved.xray_path.clone();
         let old_sub_url = self.saved.sub_url.clone();
         self.saved = storage::load_state();
-        let saved_nodes = storage::load_custom_nodes();
-        self.nodes = if saved_nodes.is_empty() {
-            default_nodes()
-        } else {
-            saved_nodes
-        };
+        self.nodes = storage::load_custom_nodes();
         self.pings.retain(|id, _| self.nodes.iter().any(|n| &n.id == id));
         for n in &self.nodes {
             self.pings.entry(n.id.clone()).or_insert(n.ping);
@@ -483,7 +478,6 @@ impl DaemonState {
         let cfg = xray::build_xray_config(&CoreConfigParams {
             node: &current,
             mode: self.saved.tunnel_mode,
-            preset: self.saved.route_preset,
             domain_strategy: self.saved.domain_strategy,
             default_outbound: self.saved.default_outbound,
             rules: &self.rules,
@@ -1054,10 +1048,7 @@ pub fn run_headless_daemon() {
     if saved_init.setting_autostart {
         storage::sync_autostart_desktop_entry(true);
     }
-    let init_nodes = {
-        let c = storage::load_custom_nodes();
-        if c.is_empty() { default_nodes() } else { c }
-    };
+    let init_nodes = storage::load_custom_nodes();
     let init_node_name = init_nodes
         .iter()
         .find(|n| n.id == saved_init.selected_id)
@@ -1261,14 +1252,7 @@ pub fn run_headless_daemon() {
     if saved_init.setting_autostart {
         storage::sync_autostart_desktop_entry(true);
     }
-    let init_nodes = {
-        let c = storage::load_custom_nodes();
-        if c.is_empty() {
-            default_nodes()
-        } else {
-            c
-        }
-    };
+    let init_nodes = storage::load_custom_nodes();
     let init_node_name = init_nodes
         .iter()
         .find(|n| n.id == saved_init.selected_id)

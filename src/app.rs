@@ -17,8 +17,8 @@ use crate::icons::{self, IconKind};
 use crate::marquee::MarqueeText;
 use crate::model::{
     BgFitMode, ConnectionState, DomainStrategy, LogEntry, ModalMode, Node, OrbShape, Pane,
-    RoutePreset, RouteRule, RuleAction, SettingsTab, SubscriptionEntry, TunnelMode,
-    UtlsFingerprint, XrayLogLevel, default_nodes, default_rules,
+    RouteRule, RuleAction, SettingsTab, SubscriptionEntry, TunnelMode,
+    UtlsFingerprint, XrayLogLevel, default_rules,
 };
 use crate::storage::{self, BgCache, PersistedState};
 use crate::theme::{self, BLUE, COMMENT, CYAN, FG, FG_DIM, FG_MUTED, GREEN, PURPLE, RED, YELLOW};
@@ -101,7 +101,6 @@ pub enum Message {
     ToggleConnect,
 
     SetTunnelMode(TunnelMode),
-    SetRoutePreset(RoutePreset),
     CycleDomainStrategy,
     CycleDefaultOutbound,
     ToggleSniffing,
@@ -234,7 +233,6 @@ pub struct AnimeShieldApp {
     pane: Pane,
     conn_state: ConnectionState,
     tunnel_mode: TunnelMode,
-    route_preset: RoutePreset,
     domain_strategy: DomainStrategy,
     default_outbound: RuleAction,
 
@@ -351,12 +349,7 @@ pub struct AnimeShieldApp {
 impl AnimeShieldApp {
     pub fn boot() -> (Self, Task<Message>) {
         let saved = storage::load_state();
-        let custom_nodes = storage::load_custom_nodes();
-        let nodes = if custom_nodes.is_empty() {
-            default_nodes()
-        } else {
-            custom_nodes
-        };
+        let nodes = storage::load_custom_nodes();
         let selected_id = if nodes.iter().any(|n| n.id == saved.selected_id) {
             saved.selected_id.clone()
         } else {
@@ -405,7 +398,6 @@ impl AnimeShieldApp {
             pane: Pane::Tunnel,
             conn_state: ConnectionState::Idle,
             tunnel_mode: saved.tunnel_mode,
-            route_preset: saved.route_preset,
             domain_strategy: saved.domain_strategy,
             default_outbound: saved.default_outbound,
 
@@ -714,7 +706,6 @@ impl AnimeShieldApp {
             sniffing_route_only: self.sniffing_route_only,
             selected_id: self.selected_id.clone(),
             tunnel_mode: self.tunnel_mode,
-            route_preset: self.route_preset,
             opt_sniffing: self.opt_sniffing,
             opt_adblock: self.opt_adblock,
             opt_mux: self.opt_mux,
@@ -964,7 +955,6 @@ impl AnimeShieldApp {
         let cfg = xray::build_xray_config(&CoreConfigParams {
             node,
             mode: self.tunnel_mode,
-            preset: self.route_preset,
             domain_strategy: self.domain_strategy,
             default_outbound: self.default_outbound,
             rules: &self.rules,
@@ -1249,12 +1239,6 @@ impl AnimeShieldApp {
                     let _ = self.sync_from_daemon();
                 }
             }
-            Message::SetRoutePreset(p) => {
-                if self.route_preset != p {
-                    self.route_preset = p;
-                    self.persist_and_reload(true);
-                }
-            }
             Message::CycleDomainStrategy => {
                 self.domain_strategy = self.domain_strategy.next();
                 self.persist_and_reload(true);
@@ -1346,7 +1330,6 @@ impl AnimeShieldApp {
                 self.rules = default_rules();
                 self.domain_strategy = DomainStrategy::AsIs;
                 self.default_outbound = RuleAction::Proxy;
-                self.route_preset = RoutePreset::SmartRu;
                 self.save_rules_and_reload();
                 self.notify("Маршруты сброшены");
             }
@@ -1365,7 +1348,6 @@ impl AnimeShieldApp {
                     r.match_expr = r.display_summary();
                     self.rules.insert(0, r);
                     self.quick_rule_input.clear();
-                    self.route_preset = RoutePreset::Custom;
                     self.save_rules_and_reload();
                     self.notify("Правило добавлено");
                 }
@@ -1446,7 +1428,6 @@ impl AnimeShieldApp {
                         self.notify("Правило добавлено");
                     }
                 }
-                self.route_preset = RoutePreset::Custom;
                 self.save_rules_and_reload();
                 self.rule_modal_open = false;
                 self.proc_picker_open = false;
@@ -2434,11 +2415,21 @@ impl AnimeShieldApp {
 
         let mut list_col: Column<'_, Message> = column![].spacing(3);
         if grouped.is_empty() {
+            let empty_msg = if self.nodes.is_empty() {
+                "Нет узлов.\nНажмите +, чтобы добавить подписку или ссылку"
+            } else {
+                "Узлы не найдены"
+            };
             list_col = list_col.push(
-                container(text("Узлы не найдены").size(self.fs_body()).color(COMMENT))
-                    .padding(Padding::from([20, 8]))
-                    .width(Length::Fill)
-                    .align_x(Horizontal::Center),
+                container(
+                    text(empty_msg)
+                        .size(self.fs_body())
+                        .color(COMMENT)
+                        .align_x(Horizontal::Center),
+                )
+                .padding(Padding::from([20, 8]))
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
             );
         } else {
             for (group, nodes) in grouped {
@@ -2880,15 +2871,6 @@ impl AnimeShieldApp {
     }
 
     fn view_routing_pane(&self, _alpha: f32) -> Element<'_, Message> {
-        let preset_btns = row![
-            mode_btn_s(self.fs_body(), RoutePreset::SmartRu.short_name(), self.route_preset == RoutePreset::SmartRu, Message::SetRoutePreset(RoutePreset::SmartRu)),
-            mode_btn_s(self.fs_body(), RoutePreset::Global.short_name(), self.route_preset == RoutePreset::Global, Message::SetRoutePreset(RoutePreset::Global)),
-            mode_btn_s(self.fs_body(), RoutePreset::Streaming.short_name(), self.route_preset == RoutePreset::Streaming, Message::SetRoutePreset(RoutePreset::Streaming)),
-            mode_btn_s(self.fs_body(), RoutePreset::Custom.short_name(), self.route_preset == RoutePreset::Custom, Message::SetRoutePreset(RoutePreset::Custom)),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-
         let right_btns = row![
             button(
                 text(format!("DNS: {}", self.domain_strategy.as_xray_str()))
@@ -2915,26 +2897,14 @@ impl AnimeShieldApp {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        let sidebar_w = (self.window_size.width * 0.28)
-            .clamp(
-                156.0 * self.monitor_scale.min(1.2),
-                272.0 * self.monitor_scale,
-            )
-            .min(self.window_size.width * 0.42);
-        let content_w = self.window_size.width - sidebar_w - 68.0;
-        let presets: Element<'_, Message> = if content_w < 680.0 * self.monitor_scale {
-            column![preset_btns, right_btns].spacing(6).into()
-        } else {
-            row![preset_btns, Space::new().width(Length::Fill), right_btns]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .into()
-        };
-
         let presets_bar = GlassPanel::new(
-            container(presets)
-                .padding(Padding::from([8, 10]))
-                .width(Length::Fill),
+            container(
+                row![Space::new().width(Length::Fill), right_btns]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([8, 10]))
+            .width(Length::Fill),
             self.glass_ctx(),
             10.0,
             true,

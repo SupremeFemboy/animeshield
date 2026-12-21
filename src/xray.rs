@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 
 use crate::model::{
-    DomainStrategy, FlagKind, LogLevel, Node, OutboundProtocol, RoutePreset, RouteRule, RuleAction,
+    DomainStrategy, FlagKind, LogLevel, Node, OutboundProtocol, RouteRule, RuleAction,
     TunnelMode, UtlsFingerprint, XrayLogLevel,
 };
 use crate::storage;
@@ -290,7 +290,6 @@ pub const POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-animeshield-xray.ru
 pub struct CoreConfigParams<'a> {
     pub node: &'a Node,
     pub mode: TunnelMode,
-    pub preset: RoutePreset,
     pub domain_strategy: DomainStrategy,
     pub default_outbound: RuleAction,
     pub rules: &'a [RouteRule],
@@ -1339,73 +1338,22 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
         }
     }
 
-    match params.preset {
-        RoutePreset::SmartRu | RoutePreset::Custom => {}
-        RoutePreset::Global => {
-            rules_json.retain(|rule| {
-                if rule.get("outboundTag") != Some(&json!("direct")) {
-                    return true;
-                }
-                // Preserve LAN / private IP bypass rules so Global mode does not break local network access
-                rule.get("domain").is_none()
-                    && rule.get("ip").and_then(Value::as_array).is_some_and(|arr| {
-                        !arr.is_empty()
-                            && arr.iter().all(|v| {
-                                matches!(
-                                    v.as_str(),
-                                    Some(
-                                        "geoip:private"
-                                            | "10.0.0.0/8"
-                                            | "172.16.0.0/12"
-                                            | "192.168.0.0/16"
-                                            | "127.0.0.0/8"
-                                            | "::1/128"
-                                            | "fc00::/7"
-                                    )
-                                )
-                            })
-                    })
-            });
+    match params.default_outbound {
+        RuleAction::Direct if !params.kill_switch => {
+            rules_json.push(json!({
+                "type": "field",
+                "network": "tcp,udp",
+                "outboundTag": "direct"
+            }));
         }
-        RoutePreset::Streaming => {
-            let insert_idx = usize::from(params.mode == TunnelMode::Tun);
-            rules_json.insert(
-                insert_idx,
-                json!({
-                    "type": "field",
-                    "domain": [
-                        "domain:youtube.com",
-                        "domain:googlevideo.com",
-                        "domain:crunchyroll.com",
-                        "domain:anilist.co",
-                        "domain:pixiv.net",
-                        "domain:twitch.tv",
-                        "domain:discord.com"
-                    ],
-                    "outboundTag": "proxy"
-                }),
-            );
+        RuleAction::Block | RuleAction::Drop => {
+            rules_json.push(json!({
+                "type": "field",
+                "network": "tcp,udp",
+                "outboundTag": "block"
+            }));
         }
-    }
-
-    if params.preset != RoutePreset::Global {
-        match params.default_outbound {
-            RuleAction::Direct if !params.kill_switch => {
-                rules_json.push(json!({
-                    "type": "field",
-                    "network": "tcp,udp",
-                    "outboundTag": "direct"
-                }));
-            }
-            RuleAction::Block | RuleAction::Drop => {
-                rules_json.push(json!({
-                    "type": "field",
-                    "network": "tcp,udp",
-                    "outboundTag": "block"
-                }));
-            }
-            _ => {}
-        }
+        _ => {}
     }
 
     let mut outbounds = vec![
@@ -1438,8 +1386,7 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
     if params.mode == TunnelMode::Tun {
         if params.fakedns {
             let mut servers: Vec<Value> = Vec::new();
-            if params.preset != RoutePreset::Global
-                && !direct_domains.is_empty()
+            if !direct_domains.is_empty()
                 && let Some(primary_dns) = dns_list.first()
             {
                 let tcp_dns = if primary_dns.contains("://") {
@@ -2893,6 +2840,11 @@ pub fn fetch_subscription(
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_filename_from_cd)
         })
+        .or_else(|| {
+            url.split_once('#')
+                .map(|(_, frag)| percent_decode(frag.trim()))
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| host_from_url(&url));
 
     if sub_name.trim().is_empty() {
@@ -2933,7 +2885,7 @@ pub fn parse_subscription_payload(
     group_name: &str,
     id_prefix: &str,
 ) -> Result<Vec<Node>, String> {
-    let trimmed = body.trim();
+    let trimmed = body.trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return Err("Подписка вернула пустой ответ".into());
     }
@@ -2977,14 +2929,14 @@ fn format_hy_bandwidth(raw: &str) -> String {
 fn extract_share_links(text: &str, group_name: &str, id_prefix: &str) -> Vec<Node> {
     let mut out = Vec::new();
     for (idx, raw_line) in text.lines().enumerate() {
-        let line = raw_line.trim();
-        if line.starts_with("vless://")
-            || line.starts_with("vmess://")
-            || line.starts_with("trojan://")
-            || line.starts_with("ss://")
-            || line.starts_with("hy2://")
-            || line.starts_with("hysteria2://")
-            || line.starts_with("hysteria://")
+        let line = raw_line.trim_start_matches('\u{feff}').trim();
+        if strip_prefix_icase(line, "vless://").is_some()
+            || strip_prefix_icase(line, "vmess://").is_some()
+            || strip_prefix_icase(line, "trojan://").is_some()
+            || strip_prefix_icase(line, "ss://").is_some()
+            || strip_prefix_icase(line, "hy2://").is_some()
+            || strip_prefix_icase(line, "hysteria2://").is_some()
+            || strip_prefix_icase(line, "hysteria://").is_some()
         {
             let id = format!("{id_prefix}-{idx}");
             if let Ok(mut node) = parse_share_link(line, id) {
@@ -3005,6 +2957,12 @@ fn extract_nodes_from_json(val: &Value, group_name: &str, id_prefix: &str) -> Ve
             {
                 node.group = group_name.to_string();
                 out.push(node);
+            } else if item.is_object() {
+                out.extend(extract_nodes_from_json(
+                    item,
+                    group_name,
+                    &format!("{id_prefix}-j{idx}"),
+                ));
             }
         }
     } else if let Some(outbounds) = val.get("outbounds").and_then(Value::as_array) {
@@ -3237,13 +3195,15 @@ fn decode_profile_title(raw: &str) -> Option<String> {
     if t.is_empty() {
         return None;
     }
-    if let Some(b64) = t.strip_prefix("base64:") {
+    if let Some(b64) = strip_prefix_icase(t, "base64:") {
         let bytes = base64_decode(b64.trim())?;
         let s = String::from_utf8(bytes).ok()?;
         let s = s.trim().to_string();
         if s.is_empty() { None } else { Some(s) }
     } else {
-        Some(t.to_string())
+        let decoded = percent_decode(t);
+        let s = decoded.trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
     }
 }
 
@@ -4091,7 +4051,6 @@ mod tests {
         let cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Manual,
-            preset: RoutePreset::SmartRu,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Proxy,
             rules: &rules,
@@ -4121,7 +4080,6 @@ mod tests {
         let tun_cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Tun,
-            preset: RoutePreset::Custom,
             domain_strategy: DomainStrategy::IPOnDemand,
             default_outbound: RuleAction::Direct,
             rules: &rules,
@@ -4273,7 +4231,6 @@ mod tests {
         let cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Manual,
-            preset: RoutePreset::Custom,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Direct,
             rules: &rules,
@@ -4330,7 +4287,6 @@ mod tests {
         let cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Manual,
-            preset: RoutePreset::SmartRu,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Proxy,
             rules: &default_rules(),
@@ -4410,7 +4366,6 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
         let smart_cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Tun,
-            preset: RoutePreset::SmartRu,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Proxy,
             rules: &rules,
@@ -4446,7 +4401,6 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
         let global_cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Tun,
-            preset: RoutePreset::Global,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Proxy,
             rules: &rules,
@@ -4469,7 +4423,7 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
             has_geoip: true,
             has_geosite: true,
         });
-        assert_eq!(global_cfg["dns"]["servers"][0], "fakedns");
+        assert_eq!(global_cfg["dns"]["servers"][1], "fakedns");
 
         // FakeDNS pool (198.18.0.0/15) must be routed to proxy before geoip:private -> direct
         let rules_arr = smart_cfg["routing"]["rules"].as_array().unwrap();
@@ -4487,7 +4441,6 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
         let sys_cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::SystemProxy,
-            preset: RoutePreset::SmartRu,
             domain_strategy: DomainStrategy::IPIfNonMatch,
             default_outbound: RuleAction::Proxy,
             rules: &rules,
@@ -4534,7 +4487,6 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
         let cfg = build_xray_config(&CoreConfigParams {
             node: &node,
             mode: TunnelMode::Tun,
-            preset: RoutePreset::Global,
             domain_strategy: DomainStrategy::AsIs,
             default_outbound: RuleAction::Proxy,
             rules: &rules,

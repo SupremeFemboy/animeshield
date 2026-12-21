@@ -92,7 +92,7 @@ where
 }
 
 use crate::model::{
-    BgFitMode, DomainStrategy, Node, OrbShape, RoutePreset, RouteRule, RuleAction,
+    BgFitMode, DomainStrategy, Node, OrbShape, RouteRule, RuleAction,
     SubscriptionEntry, TunnelMode, UtlsFingerprint, XrayLogLevel,
 };
 
@@ -149,7 +149,6 @@ pub struct PersistedState {
     pub sniffing_route_only: bool,
     pub selected_id: String,
     pub tunnel_mode: TunnelMode,
-    pub route_preset: RoutePreset,
     pub opt_sniffing: bool,
     pub opt_adblock: bool,
     pub opt_mux: bool,
@@ -209,7 +208,6 @@ impl Default for PersistedState {
             sniffing_route_only: true,
             selected_id: "jp".into(),
             tunnel_mode: TunnelMode::Tun,
-            route_preset: RoutePreset::SmartRu,
             opt_sniffing: true,
             opt_adblock: true,
             opt_mux: false,
@@ -643,12 +641,6 @@ pub fn save_state(state: &PersistedState) {
         TunnelMode::SystemProxy => "system_proxy",
         TunnelMode::Manual => "manual",
     };
-    let preset = match state.route_preset {
-        RoutePreset::SmartRu => "smart_ru",
-        RoutePreset::Global => "global",
-        RoutePreset::Streaming => "streaming",
-        RoutePreset::Custom => "custom",
-    };
     let strategy = match state.domain_strategy {
         DomainStrategy::AsIs => "asis",
         DomainStrategy::IPIfNonMatch => "ip_if_non_match",
@@ -755,7 +747,6 @@ pub fn save_state(state: &PersistedState) {
          sniffing_route_only={}\n\
          selected_id={}\n\
          tunnel_mode={mode}\n\
-         route_preset={preset}\n\
          opt_sniffing={}\n\
          opt_adblock={}\n\
          opt_mux={}\n",
@@ -1113,14 +1104,6 @@ pub fn load_state() -> PersistedState {
                     _ => TunnelMode::Tun,
                 };
             }
-            "route_preset" => {
-                state.route_preset = match v {
-                    "global" => RoutePreset::Global,
-                    "streaming" => RoutePreset::Streaming,
-                    "custom" => RoutePreset::Custom,
-                    _ => RoutePreset::SmartRu,
-                };
-            }
             "opt_sniffing" => {
                 if let Ok(b) = v.parse::<bool>() {
                     state.opt_sniffing = b;
@@ -1222,7 +1205,6 @@ mod tests {
             sniffing_route_only: false,
             selected_id: "fi".into(),
             tunnel_mode: TunnelMode::Manual,
-            route_preset: RoutePreset::Streaming,
             opt_sniffing: false,
             opt_adblock: true,
             opt_mux: true,
@@ -1281,7 +1263,6 @@ mod tests {
         assert_eq!(loaded.default_outbound, RuleAction::Direct);
         assert_eq!(loaded.selected_id, "fi");
         assert_eq!(loaded.tunnel_mode, TunnelMode::Manual);
-        assert_eq!(loaded.route_preset, RoutePreset::Streaming);
         assert!(!loaded.opt_sniffing);
         assert!(loaded.opt_mux);
         assert_eq!(load_background_bytes().as_deref(), Some(b"fake-image-bytes".as_slice()));
