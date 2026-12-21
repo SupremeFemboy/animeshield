@@ -1,0 +1,48 @@
+[workspace]
+
+[package]
+name = "animeshield"
+version = "0.2.60"
+edition = "2024"
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "crisp", "web-colors", "advanced-shaping", "image-without-codecs", "canvas", "smol", "wayland", "x11", "advanced"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+fast_image_resize = "5"
+rfd = "0.18.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.9"
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+zeroize = { version = "1", features = ["derive"] }
+base64 = "0.22"
+ureq = "3.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.8", default-features = false, features = ["blocking", "async-io"] }
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = { version = "3", features = ["linux-native"] }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.19", default-features = false }
+muda = { version = "0.15", default-features = false }
+winreg = "0.56"
+
+[build-dependencies]
+sha2 = "0.10.9"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
