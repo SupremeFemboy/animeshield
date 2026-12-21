@@ -10,6 +10,22 @@ A native desktop Xray-core VPN/proxy client (Linux, with Windows support) built 
 
 Closing the window only closes the GUI while keeping your tray icon and VPN tunnel running in the background. Launching `animeshield` again immediately focuses or re-opens the window.
 
+![AnimeShield — Tunnel](assets/preview/tunnel.jpg)
+
+## Screenshots
+
+| Moonlit Sakura theme | Logs (Hide IPs enabled) |
+|---|---|
+| ![Moonlit Sakura](assets/preview/tunnel-sakura.jpg) | ![Logs](assets/preview/logs.jpg) |
+
+| Routing | Rule builder |
+|---|---|
+| ![Routing](assets/preview/routing.jpg) | ![Rule builder](assets/preview/routing-modal.jpg) |
+
+| Settings — General | Settings — Xray & Network | Settings — Glass & Layout |
+|---|---|---|
+| ![Settings General](assets/preview/settings-general.jpg) | ![Settings Xray](assets/preview/settings-xray.jpg) | ![Settings Appearance](assets/preview/settings-appearance.jpg) |
+
 ## Features
 
 - **Persistent System Tray & On-Demand Window.** Minimizing or closing the window keeps the tunnel alive in the background (`ksni` StatusNotifierItem tray icon) across both Wayland and X11.
