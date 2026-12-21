@@ -13,17 +13,19 @@ permissions:
 
 jobs:
   build-linux:
-    name: Linux binary (x86_64)
+    name: Linux packages (.deb & .rpm)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install system build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            dpkg-dev \
             pkg-config \
+            rpm \
             libdbus-1-dev \
             libgl1-mesa-dev \
             libwayland-dev \
@@ -41,17 +43,132 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Stage Linux binary
+      - name: Build .deb and .rpm packages
         run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
           mkdir -p dist
-          cp target/release/animeshield dist/animeshield-linux-x86_64
-          chmod +x dist/animeshield-linux-x86_64
 
-      - name: Upload Linux binary artifact
-        uses: actions/upload-artifact@v4
+          # Common desktop entry and icon
+          mkdir -p pkg-assets
+          cat > pkg-assets/animeshield.desktop << 'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=AnimeShield
+          GenericName=Xray Proxy & TUN Client
+          Comment=Tokyo Night frosted-glass Xray-core client
+          Exec=animeshield
+          Icon=animeshield
+          Terminal=false
+          Categories=Network;Utility;
+          StartupWMClass=animeshield
+          Keywords=vpn;xray;vless;vmess;trojan;shadowsocks;hysteria;proxy;tun;
+          EOF
+
+          cat > pkg-assets/animeshield.svg << 'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+            <defs>
+              <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#1f2335"/>
+                <stop offset="100%" stop-color="#16161e"/>
+              </linearGradient>
+              <radialGradient id="aura" cx="50%" cy="46%" r="48%">
+                <stop offset="0%" stop-color="#7aa2f7" stop-opacity="0.34"/>
+                <stop offset="100%" stop-color="#7aa2f7" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#7aa2f7"/>
+                <stop offset="100%" stop-color="#7dcfff"/>
+              </linearGradient>
+              <linearGradient id="gem" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#7dcfff"/>
+                <stop offset="100%" stop-color="#bb9af7"/>
+              </linearGradient>
+            </defs>
+            <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bg)" stroke="#7aa2f7" stroke-opacity="0.42" stroke-width="3"/>
+            <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#aura)"/>
+            <path d="M128 52 L192 78 V126 C192 167 165 196 128 210 C91 196 64 167 64 126 V78 Z" fill="#1a213a" fill-opacity="0.88" stroke="url(#rim)" stroke-width="8" stroke-linejoin="round"/>
+            <path d="M128 90 L156 128 L128 166 L100 128 Z" fill="url(#gem)" fill-opacity="0.94"/>
+          </svg>
+          EOF
+
+          # --- Build .deb ---
+          DEB_ROOT="pkg-deb"
+          rm -rf "$DEB_ROOT"
+          install -Dm755 target/release/animeshield "$DEB_ROOT/usr/bin/animeshield"
+          install -Dm644 README.md "$DEB_ROOT/usr/share/doc/animeshield/README.md"
+          install -Dm644 LICENSE "$DEB_ROOT/usr/share/doc/animeshield/copyright"
+          install -Dm644 pkg-assets/animeshield.desktop "$DEB_ROOT/usr/share/applications/animeshield.desktop"
+          install -Dm644 pkg-assets/animeshield.svg "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps/animeshield.svg"
+          mkdir -p "$DEB_ROOT/DEBIAN"
+          cat > "$DEB_ROOT/DEBIAN/control" << EOF
+          Package: animeshield
+          Version: ${VERSION}
+          Architecture: amd64
+          Maintainer: Supreme Femboy <noreply@github.com>
+          Section: net
+          Priority: optional
+          Homepage: https://github.com/SupremeFemboy/animeshield
+          Depends: libc6, libdbus-1-3, libgl1, libx11-6, libxcursor1, libxi6, libxkbcommon0, libwayland-client0, hicolor-icon-theme
+          Recommends: policykit-1 | polkitd, xdg-desktop-portal
+          Description: Tokyo Night frosted-glass Xray-core VPN/proxy client
+           Native desktop Xray-core VPN/proxy client with persistent tray daemon,
+           embedded Xray-core, Throne/NekoRay-style routing rules, and 27 built-in themes.
+          EOF
+          dpkg-deb --root-owner-group --build "$DEB_ROOT" "dist/animeshield_${VERSION}_amd64.deb"
+
+          # --- Build .rpm ---
+          RPM_TOP="$(pwd)/rpmbuild"
+          rm -rf "$RPM_TOP"
+          mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "$RPM_TOP/SPECS/animeshield.spec" << EOF
+          %global debug_package %{nil}
+          %global __strip /bin/true
+
+          Name:           animeshield
+          Version:        ${VERSION}
+          Release:        1%{?dist}
+          Summary:        Tokyo Night frosted-glass Xray-core VPN/proxy client
+          License:        GPL-3.0-only
+          URL:            https://github.com/SupremeFemboy/animeshield
+          Requires:       dbus-libs, hicolor-icon-theme, libglvnd-glx, libX11, libXcursor, libXi, libxkbcommon, libwayland-client
+          Recommends:     polkit, xdg-desktop-portal
+          AutoReqProv:    no
+
+          %description
+          Native desktop Xray-core VPN/proxy client with persistent tray daemon,
+          embedded Xray-core, Throne/NekoRay-style routing rules, and 27 built-in themes.
+
+          %install
+          install -Dm755 "$(pwd)/target/release/animeshield" %{buildroot}/usr/bin/animeshield
+          install -Dm644 "$(pwd)/README.md" %{buildroot}/usr/share/doc/animeshield/README.md
+          install -Dm644 "$(pwd)/LICENSE" %{buildroot}/usr/share/licenses/animeshield/LICENSE
+          install -Dm644 "$(pwd)/pkg-assets/animeshield.desktop" %{buildroot}/usr/share/applications/animeshield.desktop
+          install -Dm644 "$(pwd)/pkg-assets/animeshield.svg" %{buildroot}/usr/share/icons/hicolor/scalable/apps/animeshield.svg
+
+          %files
+          /usr/bin/animeshield
+          /usr/share/doc/animeshield/README.md
+          /usr/share/licenses/animeshield/LICENSE
+          /usr/share/applications/animeshield.desktop
+          /usr/share/icons/hicolor/scalable/apps/animeshield.svg
+          EOF
+          rpmbuild --define "_topdir $RPM_TOP" -bb "$RPM_TOP/SPECS/animeshield.spec"
+          find "$RPM_TOP/RPMS" -name '*.rpm' -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Upload .deb package artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: animeshield-linux-x86_64
-          path: dist/animeshield-linux-x86_64
+          name: animeshield-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+      - name: Upload .rpm package artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: animeshield-rpm
+          path: dist/*.rpm
           if-no-files-found: error
 
   build-windows:
@@ -59,7 +176,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -77,7 +194,7 @@ jobs:
           Copy-Item target/release/animeshield.exe dist/animeshield-windows-x86_64.exe
 
       - name: Upload Windows binary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: animeshield-windows-x86_64
           path: dist/animeshield-windows-x86_64.exe
@@ -88,13 +205,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Build Arch package in container
         run: |
+          mkdir -p dist
           docker run --rm \
-            -v "${{ github.workspace }}:/build" \
-            -w /build \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${{ github.workspace }}/dist:/out" \
             archlinux:base-devel \
             bash -euo pipefail -c '
               pacman -Syu --noconfirm --needed \
@@ -108,14 +226,16 @@ jobs:
                 libxkbcommon \
                 wayland
               useradd -m builder
-              chown -R builder:builder /build
-              su - builder -c "cd /build && makepkg -f --noconfirm"
-              mkdir -p /build/dist
-              cp /build/*.pkg.tar.zst /build/dist/
+              mkdir -p /home/builder/build
+              tar -C /src --exclude=.git --exclude=target --exclude=dist -cf - . | tar -C /home/builder/build -xf -
+              chown -R builder:builder /home/builder/build
+              su - builder -c "cd /home/builder/build && makepkg -f --noconfirm"
+              cp /home/builder/build/*.pkg.tar.zst /out/
+              chmod 644 /out/*.pkg.tar.zst
             '
 
       - name: Upload Arch package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: animeshield-arch-pkg
           path: dist/*.pkg.tar.zst
@@ -128,7 +248,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: release-assets
           merge-multiple: true
@@ -137,7 +257,7 @@ jobs:
         run: ls -lh release-assets
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: release-assets/*
