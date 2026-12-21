@@ -1,6 +1,6 @@
 # Maintainer: Supreme Femboy
 pkgname=animeshield
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Tokyo Night frosted-glass Xray-core VPN/proxy client with persistent tray daemon"
 arch=('x86_64')
