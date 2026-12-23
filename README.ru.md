@@ -6,7 +6,7 @@
 
 ---
 
-Нативный клиент Xray-core (Linux, с поддержкой Windows), написанный на Rust и `iced` `0.14.0` (`wgpu`, Wayland + X11, безрамочное прозрачное окно) в стиле матового стекла Tokyo Night. Включает фоновый демон в системном трее, встроенное ядро Xray (`xray v26.11.9` + `geoip.dat` + `geosite.dat`), конструктор правил маршрутизации в духе Throne/NekoRay, 27 встроенных тем-обоев и прямой замер пинга в обход активного VPN-туннеля.
+Нативный клиент Xray-core (Linux, с поддержкой Windows), написанный на Rust и `iced` `0.14.0` (`wgpu`, Wayland + X11, безрамочное прозрачное окно) в стиле матового стекла Tokyo Night. Включает фоновый демон в системном трее, встроенное ядро Xray (`xray v26.12.22` + `geoip.dat` + `geosite.dat`), конструктор правил маршрутизации в духе Throne/NekoRay, 27 встроенных тем-обоев и прямой замер пинга в обход активного VPN-туннеля.
 
 Закрытие окна завершает только графический интерфейс: значок в трее и активный VPN-туннель продолжают работать в фоне, а повторный запуск `animeshield` мгновенно открывает или поднимает окно.
 
@@ -136,7 +136,7 @@ cargo build --release
 
 ### Технические примечания и ограничения
 
-- **Встроенное ядро:** Бинарник `xray` (`v26.11.9`), `geoip.dat` и `geosite.dat` вшиты внутрь через `include_bytes!` и сверяются по SHA-256 с `~/.config/animeshield/` при старте. Завершение дочернего `xray` гарантируется через `PR_SET_PDEATHSIG`, закрытие `stdin`-пайпа и обработчики `SIGTERM`/`SIGINT`/`SIGHUP`.
+- **Встроенное ядро:** Бинарник `xray` (`v26.12.22`), `geoip.dat` и `geosite.dat` вшиты внутрь через `include_bytes!` и сверяются по SHA-256 с `~/.config/animeshield/` при старте. Завершение дочернего `xray` гарантируется через `PR_SET_PDEATHSIG`, закрытие `stdin`-пайпа и обработчики `SIGTERM`/`SIGINT`/`SIGHUP`.
 - **Права для TUN:** В Linux используется `pkexec` (`polkit`), однократно устанавливающий root-копию `xray` и geo-баз в `/usr/local/lib/animeshield/`, helper `/usr/local/bin/animeshield-xray-tun` и правило `/etc/polkit-1/rules.d/49-animeshield-xray.rules`. Режимы System Proxy (`gsettings`) и Manual (`SOCKS5 :10808` / `HTTP :10809`) работают без прав суперпользователя.
 - **Прямой пинг:** Обход TUN использует непривилегированный `SO_BINDTODEVICE` на физическом интерфейсе маршрута по умолчанию и прямой UDP DNS-запрос (поддерживается на ядрах Linux >= 5.7).
 - **KeepAlive и FakeDNS:** Прокси-аутбаунды используют `tcpKeepAliveInterval: 15` против сброса неактивных TCP-сессий на NAT; пул FakeDNS (`198.18.0.0/15`) явно направляется в `proxy` до `geoip:private`, чтобы стратегии `IPIfNonMatch`/`IPOnDemand` не уводили FakeDNS-адреса в `direct`.

@@ -6,7 +6,7 @@
 
 ---
 
-A native desktop Xray-core VPN/proxy client (Linux, with Windows support) built with Rust and `iced` `0.14.0` (`wgpu`, Wayland + X11, frameless transparent window) in a Tokyo Night frosted-glass style. It includes a persistent system tray daemon, an embedded Xray-core (`xray v26.11.9` + `geoip.dat` + `geosite.dat`), Throne/NekoRay-style routing rules, 27 built-in wallpaper themes, and direct latency probing.
+A native desktop Xray-core VPN/proxy client (Linux, with Windows support) built with Rust and `iced` `0.14.0` (`wgpu`, Wayland + X11, frameless transparent window) in a Tokyo Night frosted-glass style. It includes a persistent system tray daemon, an embedded Xray-core (`xray v26.12.22` + `geoip.dat` + `geosite.dat`), Throne/NekoRay-style routing rules, 27 built-in wallpaper themes, and direct latency probing.
 
 Closing the window only closes the GUI while keeping your tray icon and VPN tunnel running in the background. Launching `animeshield` again immediately focuses or re-opens the window.
 
@@ -136,7 +136,7 @@ cargo build --release
 
 ### Technical Notes & Limitations
 
-- **Embedded Core:** `xray` (`v26.11.9`), `geoip.dat`, and `geosite.dat` are embedded via `include_bytes!` and verified by SHA-256 against `~/.config/animeshield/` on startup. Child `xray` processes are cleaned up deterministically via `PR_SET_PDEATHSIG`, `stdin`-EOF pipes, and `SIGTERM`/`SIGINT`/`SIGHUP` signal handlers.
+- **Embedded Core:** `xray` (`v26.12.22`), `geoip.dat`, and `geosite.dat` are embedded via `include_bytes!` and verified by SHA-256 against `~/.config/animeshield/` on startup. Child `xray` processes are cleaned up deterministically via `PR_SET_PDEATHSIG`, `stdin`-EOF pipes, and `SIGTERM`/`SIGINT`/`SIGHUP` signal handlers.
 - **TUN Privileges:** Privileged TUN mode uses `pkexec` (`polkit`) on Linux to install a root-owned copy of `xray` and geo assets in `/usr/local/lib/animeshield/`, `/usr/local/bin/animeshield-xray-tun`, and `/etc/polkit-1/rules.d/49-animeshield-xray.rules` on first activation. System Proxy (`gsettings`) and Manual (`SOCKS5 :10808` / `HTTP :10809`) modes work without elevated privileges.
 - **Direct Ping:** TUN-bypass ping uses unprivileged `SO_BINDTODEVICE` on the physical default-route interface + direct UDP DNS lookup (supported on Linux kernels >= 5.7).
 - **KeepAlive & FakeDNS:** Proxy outbounds include `tcpKeepAliveInterval: 15` to prevent idle NAT drops; `198.18.0.0/15` (FakeDNS pool) is explicitly routed to `proxy` before `geoip:private` so `IPIfNonMatch`/`IPOnDemand` strategies do not hijack FakeDNS addresses.
