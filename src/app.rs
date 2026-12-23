@@ -94,8 +94,6 @@ pub enum Message {
     ToggleHideNode(String),
     SelectGroup(String),
     DeleteGroup(String),
-    #[allow(dead_code)]
-    SearchChanged(String),
     ToggleShowHidden,
     PingAll,
     ToggleConnect,
@@ -224,7 +222,6 @@ pub struct AnimeShieldApp {
     nodes: Vec<Node>,
     selected_id: String,
     selected_group: Option<String>,
-    search_query: String,
     hidden_node_ids: Vec<String>,
     show_hidden_nodes: bool,
     show_emojis: bool,
@@ -391,7 +388,6 @@ impl AnimeShieldApp {
             nodes,
             selected_id,
             selected_group: None,
-            search_query: String::new(),
             hidden_node_ids: saved.hidden_node_ids.clone(),
             show_hidden_nodes: saved.show_hidden_nodes,
             show_emojis: saved.show_emojis,
@@ -612,23 +608,12 @@ impl AnimeShieldApp {
         if self.sidebar_collapsed {
             return false;
         }
-        let q = self.search_query.trim();
-        let has_q = !q.is_empty();
         self.nodes.iter().any(|n| {
             if n.name.chars().count() <= 14 && n.proto.chars().count() <= 16 {
                 return false;
             }
             if !self.show_hidden_nodes && self.hidden_node_ids.iter().any(|id| id == &n.id) {
                 return false;
-            }
-            if has_q {
-                let q_low = q.to_lowercase();
-                if !n.name.to_lowercase().contains(&q_low)
-                    && !n.proto.to_lowercase().contains(&q_low)
-                    && !n.sni.to_lowercase().contains(&q_low)
-                {
-                    return false;
-                }
             }
             true
         })
@@ -1212,7 +1197,6 @@ impl AnimeShieldApp {
                 self.persist_and_reload(true);
                 self.notify(format!("Группа удалена: {group} ({removed} узлов)"));
             }
-            Message::SearchChanged(q) => self.search_query = q,
             Message::ToggleShowHidden => {
                 self.show_hidden_nodes = !self.show_hidden_nodes;
                 self.persist_visual_only();
@@ -4125,6 +4109,18 @@ impl iced::advanced::text::Highlighter for LogHighlighter {
                 }
             } else if let Some(tag_rest) = rest.strip_prefix(" [WARN]") {
                 let tag_end = 8 + " [WARN]".len();
+                spans.push((9..tag_end, LogSpanKind::Warn));
+                if !tag_rest.is_empty() {
+                    spans.push((tag_end..len, LogSpanKind::Body));
+                }
+            } else if let Some(tag_rest) = rest.strip_prefix(" [ERROR]") {
+                let tag_end = 8 + " [ERROR]".len();
+                spans.push((9..tag_end, LogSpanKind::Warn));
+                if !tag_rest.is_empty() {
+                    spans.push((tag_end..len, LogSpanKind::Body));
+                }
+            } else if let Some(tag_rest) = rest.strip_prefix(" [ERR]") {
+                let tag_end = 8 + " [ERR]".len();
                 spans.push((9..tag_end, LogSpanKind::Warn));
                 if !tag_rest.is_empty() {
                     spans.push((tag_end..len, LogSpanKind::Body));

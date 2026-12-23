@@ -121,6 +121,9 @@ pub fn send_cmd(cmd: &DaemonCmd) -> Result<DaemonResp, String> {
     let n = reader
         .read_line(&mut resp_line)
         .map_err(|e| format!("IPC read: {e}"))?;
+    if n == 0 {
+        return Err("IPC EOF: daemon closed connection".into());
+    }
     if n as u64 >= MAX_RESP_BYTES {
         return Err("IPC response too large".into());
     }
@@ -172,6 +175,9 @@ pub fn send_cmd(cmd: &DaemonCmd) -> Result<DaemonResp, String> {
     let n = reader
         .read_line(&mut resp_line)
         .map_err(|e| format!("IPC read: {e}"))?;
+    if n == 0 {
+        return Err("IPC EOF: daemon closed connection".into());
+    }
     if n as u64 >= MAX_RESP_BYTES {
         return Err("IPC response too large".into());
     }
@@ -340,10 +346,11 @@ impl DaemonState {
         let Some(url) = self.saved.sub_url.clone() else {
             return;
         };
+        let send_hwid = self.saved.send_hwid;
         let (tx, rx) = mpsc::channel();
         self.traffic_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(xray::fetch_subscription_traffic(&url));
+            let _ = tx.send(xray::fetch_subscription_traffic(&url, send_hwid));
         });
     }
 
@@ -423,11 +430,18 @@ impl DaemonState {
         let old_sub_url = self.saved.sub_url.clone();
         self.saved = storage::load_state();
         self.nodes = storage::load_custom_nodes();
+        let old_pings_len = self.pings.len();
         self.pings.retain(|id, _| self.nodes.iter().any(|n| &n.id == id));
+        let mut pings_changed = self.pings.len() != old_pings_len;
         for n in &self.nodes {
-            self.pings.entry(n.id.clone()).or_insert(n.ping);
+            if let std::collections::hash_map::Entry::Vacant(e) = self.pings.entry(n.id.clone()) {
+                e.insert(n.ping);
+                pings_changed = true;
+            }
         }
-        self.pings_seq = self.pings_seq.wrapping_add(1);
+        if pings_changed {
+            self.pings_seq = self.pings_seq.wrapping_add(1);
+        }
         self.rules = storage::load_route_rules().unwrap_or_else(default_rules);
         self.used_gb = self.saved.sub_used_gb;
         self.remaining_gb = self.saved.sub_remaining_gb;

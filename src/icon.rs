@@ -2,6 +2,9 @@ use iced::window::{Icon, icon};
 
 /// Renders the Tokyo Night AnimeShield icon into an RGBA8 buffer of size `size x size`.
 pub fn render_app_icon_rgba(size: u32, connected_dot: bool) -> Vec<u8> {
+    if size == 0 {
+        return Vec::new();
+    }
     let mut rgba = vec![0u8; (size * size * 4) as usize];
     let s = size as f32;
 

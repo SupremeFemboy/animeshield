@@ -160,11 +160,23 @@ mod tests {
         // Plaintext passthrough for legacy files
         assert_eq!(decrypt_string(secret).as_deref(), Some(secret));
 
+        // Reject malformed/truncated enc:v1: payloads
+        assert!(decrypt_string("enc:v1:!!!not-base64!!!").is_none());
+        assert!(decrypt_string(&format!("{ENC_PREFIX}{}", B64.encode([0u8; 8]))).is_none());
+
         let key = Zeroizing::new(generate_key_bytes());
         let cipher = Aes256Gcm::new_from_slice(&*key).unwrap();
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let ct = cipher.encrypt(&nonce, secret.as_bytes()).unwrap();
-        let pt = cipher.decrypt(&nonce, ct.as_slice()).unwrap();
+        let mut blob = Vec::with_capacity(12 + ct.len());
+        blob.extend_from_slice(nonce.as_slice());
+        blob.extend_from_slice(&ct);
+        let encoded = B64.encode(&blob);
+        let decoded = B64.decode(&encoded).unwrap();
+        assert_eq!(decoded.len(), 12 + ct.len());
+        let pt = cipher
+            .decrypt(Nonce::from_slice(&decoded[..12]), &decoded[12..])
+            .unwrap();
         assert_eq!(String::from_utf8(pt).unwrap(), secret);
     }
 }

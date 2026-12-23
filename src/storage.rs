@@ -24,7 +24,10 @@ fn atomic_write_with<F>(path: &Path, private_mode: bool, writer: F) -> std::io::
 where
     F: FnOnce(&mut fs::File) -> std::io::Result<()>,
 {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
     ensure_private_dir(parent)?;
     let base = path
         .file_name()
@@ -536,12 +539,7 @@ pub fn write_runtime_config(cfg: &serde_json::Value) -> std::io::Result<PathBuf>
 }
 
 pub fn save_custom_nodes(nodes: &[Node]) {
-    let demo_ids = ["jp", "sg", "fi", "de", "nl", "us"];
-    let saved: Vec<&Node> = nodes
-        .iter()
-        .filter(|n| !demo_ids.contains(&n.id.as_str()))
-        .collect();
-    if let Ok(json) = serde_json::to_string_pretty(&saved) {
+    if let Ok(json) = serde_json::to_string_pretty(nodes) {
         let _ = atomic_write(&custom_nodes_path(), json.as_bytes(), true);
     }
 }

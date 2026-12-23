@@ -185,7 +185,7 @@ impl<Message> canvas::Program<Message> for VectorIcon {
             }
             IconKind::Power => {
                 let c = Point::new(w * 0.5, h * 0.5);
-                let rad = w * 0.37;
+                let rad = w.min(h) * 0.37;
                 let steps = 24;
                 let start = -std::f32::consts::FRAC_PI_2 + 0.62;
                 let end = std::f32::consts::FRAC_PI_2 * 3.0 - 0.62;
@@ -205,7 +205,7 @@ impl<Message> canvas::Program<Message> for VectorIcon {
             }
             IconKind::Refresh => {
                 let c = Point::new(w * 0.5, h * 0.5);
-                let rad = w * 0.34;
+                let rad = w.min(h) * 0.34;
                 let steps = 20;
                 let start = -0.35;
                 let end = std::f32::consts::PI * 1.55;

@@ -1831,7 +1831,7 @@ fn build_proxy_outbound(
 
     if sec == "reality" {
         let mut reality = json!({
-            "serverName": n.sni,
+            "serverName": if n.sni.is_empty() { &n.host } else { &n.sni },
             "fingerprint": fp,
         });
         if !n.public_key.is_empty() {
@@ -2182,10 +2182,15 @@ fn parse_dns_a_response(pkt: &[u8], expected_tx_id: u16) -> Vec<IpAddr> {
             break;
         }
         let rtype = u16::from_be_bytes([pkt[pos], pkt[pos + 1]]);
+        let rclass = u16::from_be_bytes([pkt[pos + 2], pkt[pos + 3]]);
         let rdlen = u16::from_be_bytes([pkt[pos + 8], pkt[pos + 9]]) as usize;
         pos += 10;
         if pos + rdlen > pkt.len() {
             break;
+        }
+        if rclass != 1 {
+            pos += rdlen;
+            continue;
         }
         if rtype == 1 && rdlen == 4 {
             out.push(IpAddr::V4(Ipv4Addr::new(
@@ -2644,7 +2649,7 @@ fn strip_prefix_icase<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-pub fn fetch_subscription_traffic(raw_url: &str) -> Option<SubscriptionTraffic> {
+pub fn fetch_subscription_traffic(raw_url: &str, send_hwid: bool) -> Option<SubscriptionTraffic> {
     let trimmed = raw_url.trim();
     let url = if let Some(b64) = strip_prefix_icase(trimmed, "sub://") {
         let decoded = base64_decode(b64.split('#').next().unwrap_or(b64))
@@ -2660,11 +2665,18 @@ pub fn fetch_subscription_traffic(raw_url: &str) -> Option<SubscriptionTraffic> 
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
+    let hwid = if send_hwid { Some(compute_hwid()) } else { None };
+    let os_name = if cfg!(target_os = "windows") { "Windows" } else { "Linux" };
     // Fast path: try HEAD first to avoid downloading/parsing full node list
-    if let Ok(resp) = agent
-        .head(&url)
-        .header("User-Agent", "v2rayN/6.45")
-        .call()
+    let mut head_req = agent.head(&url).header("User-Agent", "v2rayN/6.45");
+    if let Some(ref h) = hwid {
+        head_req = head_req
+            .header("x-hwid", h)
+            .header("x-device-os", os_name)
+            .header("x-ver-os", env!("CARGO_PKG_VERSION"))
+            .header("x-device-model", "AnimeShield");
+    }
+    if let Ok(resp) = head_req.call()
         && let Some(traffic) = resp
             .headers()
             .get("subscription-userinfo")
@@ -2674,12 +2686,18 @@ pub fn fetch_subscription_traffic(raw_url: &str) -> Option<SubscriptionTraffic> 
         return Some(traffic);
     }
     // Fallback: GET headers first, read body only if header missing
-    let mut response = agent
+    let mut get_req = agent
         .get(&url)
         .header("User-Agent", "v2rayN/6.45")
-        .header("Accept", "*/*")
-        .call()
-        .ok()?;
+        .header("Accept", "*/*");
+    if let Some(ref h) = hwid {
+        get_req = get_req
+            .header("x-hwid", h)
+            .header("x-device-os", os_name)
+            .header("x-ver-os", env!("CARGO_PKG_VERSION"))
+            .header("x-device-model", "AnimeShield");
+    }
+    let mut response = get_req.call().ok()?;
     if let Some(traffic) = response
         .headers()
         .get("subscription-userinfo")
@@ -3173,9 +3191,8 @@ fn parse_filename_from_cd(cd: &str) -> Option<String> {
 }
 
 fn host_from_url(url: &str) -> String {
-    let without_scheme = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
+    let without_scheme = strip_prefix_icase(url, "https://")
+        .or_else(|| strip_prefix_icase(url, "http://"))
         .unwrap_or(url);
     let authority = without_scheme
         .split(['/', '?', '#'])
@@ -3431,6 +3448,8 @@ fn parse_vmess(rest: &str, id: String) -> Result<Node, String> {
     let host = v
         .get("add")
         .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| "В vmess:// отсутствует add".to_string())?
         .to_string();
     let port = match v.get("port") {
@@ -3548,7 +3567,10 @@ fn parse_ss(rest: &str, id: String) -> Result<Node, String> {
         let (method, password) = auth
             .split_once(':')
             .ok_or_else(|| "Неверные учётные данные ss://".to_string())?;
-        (method.to_string(), password.to_string(), host, port)
+        if method.trim().is_empty() || password.is_empty() {
+            return Err("Пустой method или password в ss://".to_string());
+        }
+        (method.trim().to_string(), password.to_string(), host, port)
     };
 
     let raw_name = fragment
