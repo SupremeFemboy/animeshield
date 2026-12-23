@@ -204,6 +204,7 @@ pub enum Message {
     PickBackground,
     BackgroundFilePicked(Option<std::path::PathBuf>),
     SelectSettingsTab(SettingsTab),
+    ThemeThumbsLoaded(Option<Vec<Option<iced_image::Handle>>>),
     ApplyTheme(&'static str),
     BgDecoded(u64, Result<Option<(String, BgCache)>, String>),
     ResetBackground,
@@ -298,6 +299,7 @@ pub struct AnimeShieldApp {
     sub_name: Option<String>,
     sub_loading: bool,
     sub_fetch_gen: u64,
+    connect_in_flight: bool,
     subscriptions: Vec<SubscriptionEntry>,
 
     panel_alpha_pct: f32,
@@ -464,6 +466,7 @@ impl AnimeShieldApp {
             sub_name: saved.sub_name.clone(),
             sub_loading: false,
             sub_fetch_gen: 0,
+            connect_in_flight: false,
             subscriptions: {
                 let mut subs = storage::load_subscriptions();
                 if subs.is_empty()
@@ -715,9 +718,24 @@ impl AnimeShieldApp {
         }
     }
 
+    fn sidebar_width(&self) -> f32 {
+        if self.sidebar_collapsed {
+            0.0
+        } else {
+            (self.window_size.width * 0.28)
+                .clamp(
+                    156.0 * self.monitor_scale.min(1.2),
+                    272.0 * self.monitor_scale,
+                )
+                .min(self.window_size.width * 0.42)
+        }
+    }
+
     fn persist_and_reload(&self, restart_if_active: bool) {
         storage::save_state(&self.persisted_state());
-        let _ = daemon::send_cmd(&DaemonCmd::ReloadConfig { restart_if_active });
+        drop(spawn_ipc(move || {
+            let _ = daemon::send_cmd(&DaemonCmd::ReloadConfig { restart_if_active });
+        }));
     }
 
     fn persist_visual_only(&self) {
@@ -1051,6 +1069,7 @@ impl AnimeShieldApp {
             }
             Message::SnapshotFetched(opt) => {
                 self.sync_in_flight = false;
+                self.connect_in_flight = false;
                 if let Some(snap) = opt
                     && self.apply_snapshot(snap)
                 {
@@ -1135,7 +1154,6 @@ impl AnimeShieldApp {
                 if self.selected_id != id {
                     self.selected_id = id;
                     self.persist_and_reload(true);
-                    let _ = self.sync_from_daemon();
                 }
             }
             Message::ToggleHideNode(id) => {
@@ -1212,6 +1230,9 @@ impl AnimeShieldApp {
                 );
             }
             Message::ToggleConnect => {
+                if self.connect_in_flight {
+                    return Task::none();
+                }
                 let _ = self.flush_dirty_inputs();
                 match self.conn_state {
                     ConnectionState::Idle => {
@@ -1219,9 +1240,10 @@ impl AnimeShieldApp {
                             self.notify("Нет доступных узлов для подключения");
                             return Task::none();
                         }
+                        self.connect_in_flight = true;
                         let state = self.persisted_state();
                         return Task::perform(
-                            spawn_blocking(move || {
+                            spawn_ipc(move || {
                                 storage::save_state(&state);
                                 let _ = daemon::send_cmd(&DaemonCmd::ReloadConfig {
                                     restart_if_active: false,
@@ -1236,8 +1258,9 @@ impl AnimeShieldApp {
                         );
                     }
                     ConnectionState::Connecting | ConnectionState::Connected => {
+                        self.connect_in_flight = true;
                         return Task::perform(
-                            spawn_blocking(|| {
+                            spawn_ipc(|| {
                                 let _ = daemon::send_cmd(&DaemonCmd::Disconnect);
                                 match daemon::send_cmd(&DaemonCmd::GetSnapshot) {
                                     Ok(DaemonResp::Snapshot(snap)) => Some(snap),
@@ -1254,7 +1277,6 @@ impl AnimeShieldApp {
                 if self.tunnel_mode != m {
                     self.tunnel_mode = m;
                     self.persist_and_reload(true);
-                    let _ = self.sync_from_daemon();
                 }
             }
             Message::CycleDomainStrategy => {
@@ -1414,7 +1436,9 @@ impl AnimeShieldApp {
                 }
             }
             Message::ProcListLoaded(Some(list)) => {
-                self.proc_list = list;
+                if self.rule_modal_open && self.proc_picker_open {
+                    self.proc_list = list;
+                }
             }
             Message::ProcListLoaded(None) => {}
             Message::ProcSearchChanged(v) => self.proc_search = v,
@@ -1458,7 +1482,9 @@ impl AnimeShieldApp {
                 self.logs_content = text_editor::Content::new();
                 self.logs_follow_end = true;
                 self.logs_dirty = false;
-                let _ = daemon::send_cmd(&DaemonCmd::ClearLogs);
+                drop(spawn_ipc(|| {
+                    let _ = daemon::send_cmd(&DaemonCmd::ClearLogs);
+                }));
             }
             Message::CopyLogs => {
                 let text = self.format_logs_display();
@@ -1528,7 +1554,9 @@ impl AnimeShieldApp {
                     self.rotate_ip_joke();
                 }
                 self.logs_dirty = true;
-                self.sync_logs_editor();
+                if self.pane == Pane::Logs {
+                    self.sync_logs_editor();
+                }
                 self.persist_visual_only();
             }
             Message::ToggleSidebar => {
@@ -1838,18 +1866,27 @@ impl AnimeShieldApp {
             Message::SelectSettingsTab(tab) => {
                 self.settings_tab = tab;
                 if tab == SettingsTab::Themes && self.theme_thumbs.is_empty() {
-                    self.theme_thumbs = themes::THEMES
-                        .iter()
-                        .map(|t| {
-                            let img = image::load_from_memory(t.thumb_bytes).ok();
-                            xray::release_rodata_pages(t.thumb_bytes);
-                            let rgba = img?.to_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            Some(iced_image::Handle::from_rgba(w, h, rgba.into_raw()))
-                        })
-                        .collect();
+                    return Task::perform(
+                        spawn_image_work(|| {
+                            themes::THEMES
+                                .iter()
+                                .map(|t| {
+                                    let img = image::load_from_memory(t.thumb_bytes).ok();
+                                    xray::release_rodata_pages(t.thumb_bytes);
+                                    let rgba = img?.to_rgba8();
+                                    let (w, h) = rgba.dimensions();
+                                    Some(iced_image::Handle::from_rgba(w, h, rgba.into_raw()))
+                                })
+                                .collect()
+                        }),
+                        Message::ThemeThumbsLoaded,
+                    );
                 }
             }
+            Message::ThemeThumbsLoaded(Some(thumbs)) => {
+                self.theme_thumbs = thumbs;
+            }
+            Message::ThemeThumbsLoaded(None) => {}
             Message::ApplyTheme(theme_id) => {
                 let Some(preset) = themes::find_theme(theme_id) else {
                     return Task::none();
@@ -2767,17 +2804,18 @@ impl AnimeShieldApp {
                         ]
                         .spacing(10)
                         .align_y(Alignment::Center),
-                        row![
-                            chip(
-                                if self.hide_ips {
-                                    self.current_ip_joke().to_string()
-                                } else {
-                                    format!("{}:{}", n.host, n.port)
-                                },
-                                FG_DIM,
-                                self.fs_meta(),
-                            ),
-                            chip(n.proto.clone(), PURPLE, self.fs_meta()),
+                        container(
+                            row![
+                                chip(
+                                    if self.hide_ips {
+                                        self.current_ip_joke().to_string()
+                                    } else {
+                                        format!("{}:{}", n.host, n.port)
+                                    },
+                                    FG_DIM,
+                                    self.fs_meta(),
+                                ),
+                                chip(n.proto.clone(), PURPLE, self.fs_meta()),
                             chip(
                                 format!(
                                     "SNI: {}",
@@ -2792,6 +2830,9 @@ impl AnimeShieldApp {
                             ),
                         ]
                         .spacing(6),
+                        )
+                        .width(Length::Fill)
+                        .clip(true),
                     ]
                     .spacing(10),
                 )
@@ -2844,12 +2885,7 @@ impl AnimeShieldApp {
         .spacing(16)
         .align_y(Alignment::Center);
 
-        let sidebar_w = (self.window_size.width * 0.28)
-            .clamp(
-                156.0 * self.monitor_scale.min(1.2),
-                272.0 * self.monitor_scale,
-            )
-            .min(self.window_size.width * 0.42);
+        let sidebar_w = self.sidebar_width();
         let content_w = self.window_size.width - sidebar_w - 68.0;
 
         let orb_block = column![
@@ -3307,15 +3343,19 @@ impl AnimeShieldApp {
             column![
                 text("Фон и стекло").font(BOLD).size(self.fs_section()).color(PURPLE),
                 row![
-                    text(
-                        self.bg_name
-                            .as_deref()
-                            .unwrap_or("фон не выбран")
+                    container(
+                        text(
+                            self.bg_name
+                                .as_deref()
+                                .unwrap_or("фон не выбран")
+                        )
+                        .font(MONO)
+                        .size(self.fs_meta())
+                        .color(FG_MUTED)
+                        .wrapping(iced::widget::text::Wrapping::None),
                     )
-                    .font(MONO)
-                    .size(self.fs_meta())
-                    .color(FG_MUTED),
-                    Space::new().width(Length::Fill),
+                    .width(Length::Fill)
+                    .clip(true),
                     button(text("Выбрать файл").size(self.fs_meta()))
                         .padding(Padding::from([4, 10]))
                         .style(theme::accent_btn_style(BLUE, 6.0))
@@ -3585,9 +3625,7 @@ impl AnimeShieldApp {
     }
 
     fn view_settings_themes_tab(&self) -> Element<'_, Message> {
-        let sidebar_w = (self.window_size.width * 0.28)
-            .clamp(210.0, 290.0)
-            .min(self.window_size.width * 0.42);
+        let sidebar_w = self.sidebar_width();
         let content_w = (self.window_size.width - sidebar_w - 68.0) / self.monitor_scale.max(0.5);
         let cols: usize = if content_w >= 860.0 {
             4

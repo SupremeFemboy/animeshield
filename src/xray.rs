@@ -1149,7 +1149,7 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                 if tok.contains("category-ads-all") && !params.opt_adblock {
                     continue;
                 }
-                if let Some(net_val) = tok.strip_prefix("network:") {
+                if let Some(net_val) = strip_prefix_icase(tok, "network:") {
                     let net_val = net_val.trim();
                     if !net_val.is_empty() {
                         match &mut network {
@@ -1162,15 +1162,15 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                             None => network = Some(net_val.to_string()),
                         }
                     }
-                } else if let Some(port_val) = tok.strip_prefix("port:") {
+                } else if let Some(port_val) = strip_prefix_icase(tok, "port:") {
                     ports.push(port_val.trim().to_string());
-                } else if let Some(proc_val) = tok.strip_prefix("process:") {
+                } else if let Some(proc_val) = strip_prefix_icase(tok, "process:") {
                     processes.push(proc_val.trim().to_string());
-                } else if let Some(proto_val) = tok.strip_prefix("protocol:") {
+                } else if let Some(proto_val) = strip_prefix_icase(tok, "protocol:") {
                     protocols.push(proto_val.trim().to_string());
-                } else if let Some(in_val) = tok.strip_prefix("inbound:") {
+                } else if let Some(in_val) = strip_prefix_icase(tok, "inbound:") {
                     inbound_tags.push(in_val.trim().to_string());
-                } else if tok == "geoip:private" && !params.has_geoip {
+                } else if tok.eq_ignore_ascii_case("geoip:private") && !params.has_geoip {
                     ips.extend([
                         "10.0.0.0/8".to_string(),
                         "172.16.0.0/12".to_string(),
@@ -1179,13 +1179,13 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                         "::1/128".to_string(),
                         "fc00::/7".to_string(),
                     ]);
-                } else if tok.starts_with("geoip:") {
+                } else if let Some(rest) = strip_prefix_icase(tok, "geoip:") {
                     if params.has_geoip {
-                        ips.push(tok.to_string());
+                        ips.push(format!("geoip:{}", rest.trim()));
                     }
-                } else if tok.starts_with("geosite:") {
+                } else if let Some(rest) = strip_prefix_icase(tok, "geosite:") {
                     if params.has_geosite {
-                        domains.push(tok.to_string());
+                        domains.push(format!("geosite:{}", rest.trim()));
                     }
                 } else if is_ip_or_cidr(tok) {
                     ips.push(tok.to_string());
@@ -1388,7 +1388,7 @@ pub fn is_ip_or_cidr(tok: &str) -> bool {
     false
 }
 
-fn split_rule_tokens(raw: &str) -> Vec<&str> {
+pub(crate) fn split_rule_tokens(raw: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0usize;
     let mut brace_depth = 0usize;
@@ -2080,10 +2080,14 @@ fn is_fakedns_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
-            // 198.18.0.0/15 is Xray's FakeDNS pool
+            // 198.18.0.0/15 is Xray's IPv4 FakeDNS pool
             a == 198 && (b == 18 || b == 19)
         }
-        IpAddr::V6(_) => false,
+        IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            // 2001:2::/48 is Xray's IPv6 FakeDNS pool
+            seg[0] == 0x2001 && seg[1] == 0x0002 && seg[2] == 0x0000
+        }
     }
 }
 
@@ -3873,7 +3877,7 @@ fn parse_query(q: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for pair in q.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
-            map.insert(percent_decode_query(k).to_ascii_lowercase(), percent_decode_query(v));
+            map.insert(percent_decode(k).to_ascii_lowercase(), percent_decode(v));
         }
     }
     map
@@ -3903,10 +3907,6 @@ fn percent_decode_impl(s: &str, plus_to_space: bool) -> String {
 
 pub fn percent_decode(s: &str) -> String {
     percent_decode_impl(s, false)
-}
-
-fn percent_decode_query(s: &str) -> String {
-    percent_decode_impl(s, true)
 }
 
 fn hex_val(b: u8) -> Option<u8> {

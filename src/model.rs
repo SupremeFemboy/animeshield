@@ -441,12 +441,7 @@ impl RouteRule {
         let mut nets = Vec::new();
         let mut inbounds = Vec::new();
 
-        for tok in self
-            .match_expr
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        for tok in crate::xray::split_rule_tokens(&self.match_expr) {
             let lower = tok.to_ascii_lowercase();
             if lower.starts_with("network:") {
                 nets.push(tok["network:".len()..].trim().to_string());

@@ -405,8 +405,14 @@ fn subscriptions_path() -> PathBuf {
 /// Saves subscriptions encrypted with AES-256-GCM (via OS keyring / local key).
 pub fn save_subscriptions(subs: &[SubscriptionEntry]) {
     if let Ok(json) = serde_json::to_string(subs) {
-        let encrypted = crate::crypto::encrypt_string(&json);
-        let _ = atomic_write(&subscriptions_path(), encrypted.as_bytes(), true);
+        match crate::crypto::try_encrypt_string(&json) {
+            Ok(encrypted) => {
+                let _ = atomic_write(&subscriptions_path(), encrypted.as_bytes(), true);
+            }
+            Err(e) => {
+                eprintln!("animeshield: refusing to save subscriptions in plaintext: {e}");
+            }
+        }
     }
 }
 
@@ -494,7 +500,14 @@ pub fn save_route_rules(rules: &[RouteRule]) {
 }
 
 fn backup_corrupt_file(path: &Path) {
-    let bak = path.with_extension("corrupt");
+    let mut bak = path.with_extension("corrupt");
+    if bak.exists() {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        bak = path.with_extension(format!("corrupt.{ts}"));
+    }
     let _ = fs::copy(path, bak);
 }
 

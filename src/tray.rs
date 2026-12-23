@@ -94,6 +94,8 @@ mod imp {
 
     pub struct TrayController {
         handle: Option<Handle<AnimeShieldTray>>,
+        tx: mpsc::Sender<TrayCmd>,
+        last_retry: std::time::Instant,
     }
 
     impl TrayController {
@@ -104,16 +106,39 @@ mod imp {
             gui_open: bool,
         ) -> Self {
             let tray = AnimeShieldTray {
-                tx,
+                tx: tx.clone(),
                 connected,
                 node_name,
                 gui_open,
             };
-            let handle = tray.assume_sni_available(true).spawn().ok();
-            Self { handle }
+            let handle = match tray.assume_sni_available(true).spawn() {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    eprintln!("animeshield: failed to spawn tray icon: {e}");
+                    None
+                }
+            };
+            Self {
+                handle,
+                tx,
+                last_retry: std::time::Instant::now(),
+            }
         }
 
-        pub fn update(&self, connected: bool, node_name: &str, gui_open: bool) {
+        pub fn update(&mut self, connected: bool, node_name: &str, gui_open: bool) {
+            if self.handle.is_none() && self.last_retry.elapsed() >= std::time::Duration::from_secs(5) {
+                self.last_retry = std::time::Instant::now();
+                let tray = AnimeShieldTray {
+                    tx: self.tx.clone(),
+                    connected,
+                    node_name: node_name.to_string(),
+                    gui_open,
+                };
+                if let Ok(h) = tray.assume_sni_available(true).spawn() {
+                    self.handle = Some(h);
+                }
+                return;
+            }
             if let Some(h) = &self.handle {
                 let name = node_name.to_string();
                 h.update(move |tray| {

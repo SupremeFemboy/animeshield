@@ -8,6 +8,20 @@ All notable changes to AnimeShield are documented in this file.
 - Updated embedded **Xray-core** from `v26.11.9` to `v26.12.22` (`cb0b20e`, `go1.27.5`) for Linux and Windows (`xray`, `xray.exe`, `geoip.dat`, `geosite.dat`), verified against official SHA2-256 digests.
 - Updated Xray-core version references in `README.md` and `README.ru.md`.
 
+### Fixed
+- **Keyring safety (`crypto.rs`):** Generate a new master key only on `keyring::Error::NoEntry`; never overwrite an existing locked/unavailable keyring key, and cache the key in `OnceLock`.
+- **Privileged TUN hardening (`xray.rs`):** Refuse `pkexec` TUN execution for arbitrary non-embedded binaries, verify embedded `xray` SHA-256 via `sha256sum` before installing to `/usr/local/lib/animeshield/`, loop `os.fdopen` reads in the Python validator, and validate `log.loglevel` in the `jq` fallback.
+- **Settings/runtime split (`storage.rs`, `daemon.rs`):** Moved daemon-owned fields (`was_connected`, `tun_authorized`, `sub_*_gb`) into `runtime.cfg` so concurrent GUI and daemon writes no longer clobber each other.
+- **Encrypted `sub_url` (`storage.rs`):** `sub_url` in `settings.cfg` is now encrypted with AES-256-GCM (backwards-compatible with legacy plaintext).
+- **Wallpaper cache races (`app.rs`, `storage.rs`):** Moved `PickBackground` decoding/saving onto `img-worker`, incremented `bg_gen` only after a file is picked, rejected stale `bg_blur.bin` older than `bg_cache.bin`, and eliminated the empty-buffer panic / extra clone in `blur_rgba_buf`.
+- **Subscription races (`app.rs`):** Added `sub_fetch_gen` to ignore stale responses after deletion, update footer traffic only for the active subscription, and clear `selected_group` in `DeleteSubscription`.
+- **Windows daemon hardening (`daemon.rs`):** Replaced predictable IPC token generation with `OsRng` and added a `daemon.lock` single-instance guard.
+- **Dirty input handling (`app.rs`):** Split `flush_dirty_inputs` into `(visual_changed, core_changed)` so ping color thresholds don't restart Xray, and reset invalid port/`tun_name` inputs with a notification.
+- **Rule parsing & FakeDNS (`xray.rs`, `model.rs`):** Made legacy rule prefixes (`network:`, `port:`, `process:`, `protocol:`, `inbound:`, `geoip:`, `geosite:`) case-insensitive, reused brace-aware `split_rule_tokens` for `{1,3}` regex rules, stopped converting `+` to space in share link query parameters, and added IPv6 FakeDNS pool `2001:2::/48` detection.
+- **Fail-closed subscription encryption (`crypto.rs`, `storage.rs`):** Added `try_encrypt_string` so `subscriptions.json` is never silently overwritten with plaintext on encryption failure; `backup_corrupt_file` now preserves previous backups with timestamps.
+- **Daemon reliability (`daemon.rs`, `tray.rs`):** Prefer `$XDG_RUNTIME_DIR/animeshield/daemon.sock` without panicking on long paths, tightened `core_started` log detection, cleared `was_connected` on `saw_tun_perm_err`, guarded overlapping `start_probe()`, reduced IPC stall bounds, and added logging + periodic retry for `ksni` tray startup.
+- **GUI responsiveness & layout (`app.rs`):** Routed non-exit IPC (`persist_and_reload`, `ClearLogs`, `ToggleConnect`, `SelectNode`, `SetTunnelMode`) through `ipc-worker`, added `connect_in_flight` guard, decoded 27 theme thumbnails asynchronously on `img-worker`, gated `ToggleHideIps` log sync to `Pane::Logs`, guarded `ProcListLoaded`, unified `sidebar_width()`, and clipped overflowing chips/background names.
+
 ### CI
 - GitHub Releases now pull release notes directly from `CHANGELOG.md` instead of only linking to the commit history.
 

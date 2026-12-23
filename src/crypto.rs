@@ -107,23 +107,31 @@ fn load_or_create_master_key() -> Result<Zeroizing<[u8; 32]>, String> {
     Ok(key)
 }
 
-/// Encrypts UTF-8 plaintext with AES-256-GCM. Returns `"enc:v1:<base64(nonce||ciphertext)>"`.
-pub fn encrypt_string(plaintext: &str) -> String {
-    let Ok(key) = load_or_create_master_key() else {
-        eprintln!("animeshield: master key unavailable; refusing to overwrite with a new key");
-        return plaintext.to_string();
-    };
-    let Ok(cipher) = Aes256Gcm::new_from_slice(&*key) else {
-        return plaintext.to_string();
-    };
+/// Encrypts UTF-8 plaintext with AES-256-GCM, returning an error instead of failing open to plaintext.
+pub fn try_encrypt_string(plaintext: &str) -> Result<String, String> {
+    let key = load_or_create_master_key()?;
+    let cipher = Aes256Gcm::new_from_slice(&*key)
+        .map_err(|e| format!("cipher init failed: {e}"))?;
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let Ok(ct) = cipher.encrypt(&nonce, plaintext.as_bytes()) else {
-        return plaintext.to_string();
-    };
+    let ct = cipher
+        .encrypt(&nonce, plaintext.as_bytes())
+        .map_err(|e| format!("encryption failed: {e}"))?;
     let mut blob = Vec::with_capacity(12 + ct.len());
     blob.extend_from_slice(nonce.as_slice());
     blob.extend_from_slice(&ct);
-    format!("{ENC_PREFIX}{}", B64.encode(blob))
+    Ok(format!("{ENC_PREFIX}{}", B64.encode(blob)))
+}
+
+/// Encrypts UTF-8 plaintext with AES-256-GCM. Returns `"enc:v1:<base64(nonce||ciphertext)>"`.
+#[allow(dead_code)]
+pub fn encrypt_string(plaintext: &str) -> String {
+    match try_encrypt_string(plaintext) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("animeshield: {e}");
+            plaintext.to_string()
+        }
+    }
 }
 
 /// Decrypts strings prefixed with `"enc:v1:"`. Legacy plaintext strings are returned as-is.

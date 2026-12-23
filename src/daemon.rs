@@ -82,7 +82,24 @@ pub enum DaemonResp {
 
 #[cfg(unix)]
 pub fn socket_path() -> PathBuf {
-    storage::app_data_dir().join("daemon.sock")
+    // Prefer XDG_RUNTIME_DIR to stay well within Linux sun_path's 108-byte limit.
+    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !rt.is_empty()
+    {
+        let p = PathBuf::from(rt).join("animeshield").join("daemon.sock");
+        if p.as_os_str().len() < 104 {
+            return p;
+        }
+    }
+    let cfg = storage::app_data_dir().join("daemon.sock");
+    if cfg.as_os_str().len() < 104 {
+        cfg
+    } else {
+        std::env::temp_dir().join(format!(
+            "animeshield-{}.sock",
+            unsafe { libc::getuid() }
+        ))
+    }
 }
 
 #[cfg(unix)]
@@ -360,6 +377,9 @@ impl DaemonState {
     }
 
     fn start_probe(&mut self) {
+        if self.probe_rx.is_some() {
+            return;
+        }
         let custom = self.saved.xray_path.clone();
         let (tx, rx) = mpsc::channel();
         self.probe_rx = Some(rx);
@@ -819,8 +839,12 @@ impl DaemonState {
             }
         }
         for (lvl, line) in pending_logs {
-            if contains_ascii_icase(&line, b"started")
-                || contains_ascii_icase(&line, b"listening")
+            let is_err_line = matches!(lvl, LogLevel::Warn)
+                || contains_ascii_icase(&line, b"error")
+                || contains_ascii_icase(&line, b"failed");
+            if !is_err_line
+                && contains_ascii_icase(&line, b"xray")
+                && contains_ascii_icase(&line, b"started")
             {
                 self.core_started = true;
             }
@@ -855,6 +879,10 @@ impl DaemonState {
                 self.notify("Авторизация pkexec отменена");
             } else if was_tun && saw_tun_perm_err {
                 self.reconnect_attempts = 0;
+                if self.saved.was_connected {
+                    self.saved.was_connected = false;
+                    storage::save_runtime_state(&self.saved);
+                }
                 self.push_log(
                     LogLevel::Info,
                     "Подсказка: для TUN нужны права root/CAP_NET_ADMIN — переключитесь на System Proxy или Manual",
@@ -1036,9 +1064,18 @@ pub fn run_headless_daemon() {
     }
 
     let sock = socket_path();
+    if let Some(parent) = sock.parent() {
+        let _ = storage::ensure_private_dir(parent);
+    }
     let _ = fs::remove_file(&sock);
 
-    let listener = UnixListener::bind(&sock).expect("failed to bind animeshield daemon socket");
+    let listener = match UnixListener::bind(&sock) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("animeshield: failed to bind daemon socket {}: {e}", sock.display());
+            return;
+        }
+    };
     let _ = fs::set_permissions(&sock, fs::Permissions::from_mode(0o600));
     let _guard = SocketGuard(sock);
     let _ = listener.set_nonblocking(true);
@@ -1083,13 +1120,13 @@ pub fn run_headless_daemon() {
             }
         }
 
-        const MAX_ACCEPTS_PER_TICK: usize = 16;
+        const MAX_ACCEPTS_PER_TICK: usize = 8;
         for _ in 0..MAX_ACCEPTS_PER_TICK {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
                     let mut line = String::new();
                     const MAX_REQ_BYTES: u64 = 64 * 1024;
                     let read_res = {
@@ -1320,13 +1357,13 @@ pub fn run_headless_daemon() {
             }
         }
 
-        const MAX_ACCEPTS_PER_TICK: usize = 16;
+        const MAX_ACCEPTS_PER_TICK: usize = 8;
         for _ in 0..MAX_ACCEPTS_PER_TICK {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
                     let mut line = String::new();
                     const MAX_REQ_BYTES: u64 = 64 * 1024;
                     let read_res = {
