@@ -420,6 +420,10 @@ impl XrayProcess {
                     }
                     let data_dir_sh = data_dir_str.replace('\'', "'\\''");
                     used_helper_install = true;
+                    let expected_sha256: String = EMBEDDED_XRAY_SHA256
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
                     let install_and_run = r#"
 set -eu
 DATA_DIR="$1"
@@ -428,6 +432,7 @@ USERNAME="$3"
 HELPER_PATH="$4"
 RULE_PATH="$5"
 LIB_DIR="$6"
+EXPECTED_SHA="$7"
 
 if [ -L "$DATA_DIR/xray" ] || [ ! -f "$DATA_DIR/xray" ]; then
     echo "animeshield-tun: xray missing or is a symlink" >&2
@@ -440,6 +445,14 @@ chmod 0755 "$LIB_DIR"
 cp -f -- "$DATA_DIR/xray" "$LIB_DIR/xray.tmp"
 chown root:root "$LIB_DIR/xray.tmp"
 chmod 0755 "$LIB_DIR/xray.tmp"
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_SHA=$(sha256sum "$LIB_DIR/xray.tmp" | awk '{print $1}')
+    if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+        rm -f "$LIB_DIR/xray.tmp"
+        echo "animeshield-tun: xray SHA-256 verification failed" >&2
+        exit 1
+    fi
+fi
 mv -f -- "$LIB_DIR/xray.tmp" "$LIB_DIR/xray"
 
 if [ ! -L "$DATA_DIR/geoip.dat" ] && [ -f "$DATA_DIR/geoip.dat" ]; then
@@ -491,9 +504,12 @@ try:
         sys.exit("config.json must be a regular file")
     if st.st_size <= 0 or st.st_size > 2097152:
         sys.exit("config.json size out of allowed bounds")
-    raw = os.read(fd, st.st_size + 1)
+    with os.fdopen(fd, "rb") as f:
+        fd = -1
+        raw = f.read(2097153)
 finally:
-    os.close(fd)
+    if fd >= 0:
+        os.close(fd)
 if len(raw) > 2097152:
     sys.exit("config.json size out of allowed bounds")
 cfg = json.loads(raw.decode("utf-8"))
@@ -542,7 +558,7 @@ elif command -v jq >/dev/null 2>&1; then
     SAN=$(jq -e '
         type == "object"
         and ((keys - ["log","inbounds","outbounds","routing","dns","fakedns"]) | length == 0)
-        and (if .log then (.log |= del(.access, .error)) else . end)
+        and (if .log then (.log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)) else . end)
         and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535))))
         and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns")))
         and .
@@ -598,89 +614,16 @@ exit 1
                         .arg(TUN_HELPER_PATH)
                         .arg(POLKIT_RULE_PATH)
                         .arg(TUN_LIB_DIR)
+                        .arg(expected_sha256)
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped());
                     c
                 } else {
-                    let asset_str = asset_dir
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let script = r#"
-set -eu
-umask 077
-SRC_CFG="$3"
-TMP_DIR=$(mktemp -d /run/animeshield-cfg.XXXXXX 2>/dev/null || mktemp -d /tmp/animeshield-cfg.XXXXXX)
-TMP_CFG="$TMP_DIR/config.json"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM HUP
-if command -v python3 >/dev/null 2>&1; then
-    python3 - "$SRC_CFG" "$TMP_CFG" <<'PYEOF'
-import json, os, stat, sys
-src, dst = sys.argv[1], sys.argv[2]
-flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-fd = os.open(src, flags)
-try:
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > 2097152:
-        sys.exit("invalid config.json")
-    raw = os.read(fd, st.st_size + 1)
-finally:
-    os.close(fd)
-cfg = json.loads(raw.decode("utf-8"))
-if not isinstance(cfg, dict):
-    sys.exit("invalid root object")
-allowed_top = {"log", "inbounds", "outbounds", "routing", "dns", "fakedns"}
-if set(cfg.keys()) - allowed_top:
-    sys.exit("disallowed top-level keys")
-if isinstance(cfg.get("log"), dict):
-    cfg["log"].pop("access", None)
-    cfg["log"].pop("error", None)
-    lvl = cfg["log"].get("loglevel", "warning")
-    if lvl not in ("debug", "info", "warning", "error", "none"):
-        cfg["log"]["loglevel"] = "warning"
-allowed_in = {"tun", "socks", "http"}
-for ib in cfg.get("inbounds", []):
-    if not isinstance(ib, dict) or ib.get("protocol") not in allowed_in:
-        sys.exit("disallowed inbound protocol")
-    port = ib.get("port")
-    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or port < 1024 or port > 65535):
-        sys.exit("inbound port must be in 1024..=65535")
-allowed_out = {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "freedom", "blackhole", "dns"}
-for ob in cfg.get("outbounds", []):
-    if not isinstance(ob, dict) or ob.get("protocol") not in allowed_out:
-        sys.exit("disallowed outbound protocol")
-out_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-try:
-    os.write(out_fd, json.dumps(cfg).encode("utf-8"))
-finally:
-    os.close(out_fd)
-PYEOF
-else
-    echo "animeshield-tun: python3 is required for fallback privileged TUN run" >&2
-    exit 1
-fi
-exec 3<&0
-XRAY_LOCATION_ASSET="$1" GOMEMLIMIT=48MiB GOGC=50 "$2" run -format json -c "$TMP_CFG" &
-XPID=$!
-( read _line <&3 >/dev/null 2>&1 || true; kill -TERM "$XPID" 2>/dev/null; sleep 0.6; kill -KILL "$XPID" 2>/dev/null ) >/dev/null 2>&1 &
-WPID=$!
-wait "$XPID"
-RC=$?
-kill "$WPID" 2>/dev/null || true
-exit $RC
-"#;
-                    let mut c = Command::new(pkexec_bin);
-                    c.arg("sh")
-                        .arg("-c")
-                        .arg(script)
-                        .arg("_")
-                        .arg(asset_str)
-                        .arg(bin_path)
-                        .arg(config_path)
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped());
-                    c
+                    return Err(
+                        "Привилегированный TUN-режим доступен только для встроенного ядра Xray"
+                            .to_string(),
+                    );
                 }
             }
         } else {

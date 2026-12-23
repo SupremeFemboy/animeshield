@@ -319,6 +319,81 @@ fn settings_path() -> PathBuf {
     app_data_dir().join("settings.cfg")
 }
 
+fn runtime_path() -> PathBuf {
+    app_data_dir().join("runtime.cfg")
+}
+
+/// Persists daemon-owned runtime state separately from GUI settings to prevent lost updates.
+pub fn save_runtime_state(state: &PersistedState) {
+    let sub_used = state
+        .sub_used_gb
+        .map(|v| format!("{v:.3}"))
+        .unwrap_or_default();
+    let sub_rem = state
+        .sub_remaining_gb
+        .map(|v| format!("{v:.3}"))
+        .unwrap_or_default();
+    let sub_tot = state
+        .sub_total_gb
+        .map(|v| format!("{v:.3}"))
+        .unwrap_or_default();
+    let content = format!(
+        "was_connected={}\n\
+         tun_authorized={}\n\
+         sub_used_gb={sub_used}\n\
+         sub_remaining_gb={sub_rem}\n\
+         sub_total_gb={sub_tot}\n",
+        state.was_connected, state.tun_authorized
+    );
+    let _ = atomic_write(&runtime_path(), content.as_bytes(), true);
+}
+
+fn apply_runtime_state(state: &mut PersistedState) {
+    let Ok(raw) = fs::read_to_string(runtime_path()) else {
+        return;
+    };
+    for line in raw.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        match k.trim() {
+            "was_connected" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    state.was_connected = b;
+                }
+            }
+            "tun_authorized" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    state.tun_authorized = b;
+                }
+            }
+            "sub_used_gb" => {
+                state.sub_used_gb = if v.is_empty() {
+                    None
+                } else {
+                    v.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+                };
+            }
+            "sub_remaining_gb" => {
+                state.sub_remaining_gb = if v.is_empty() {
+                    None
+                } else {
+                    v.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+                };
+            }
+            "sub_total_gb" => {
+                state.sub_total_gb = if v.is_empty() {
+                    None
+                } else {
+                    v.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
 fn background_path() -> PathBuf {
     app_data_dir().join("background.img")
 }
@@ -377,6 +452,13 @@ pub fn load_bg_blur_cache() -> Option<(u32, u32, f32, Vec<u8>)> {
     const MAX_BLUR_BYTES: u64 = 16 * 1024 * 1024;
     let path = bg_blur_cache_path();
     let meta = fs::metadata(&path).ok()?;
+    // Reject stale blur cache if bg_cache.bin is strictly newer (crash between the two writes).
+    if let Ok(cache_meta) = fs::metadata(bg_cache_path())
+        && let (Ok(blur_mtime), Ok(cache_mtime)) = (meta.modified(), cache_meta.modified())
+        && blur_mtime < cache_mtime
+    {
+        return None;
+    }
     if meta.len() < 16 || meta.len() > MAX_BLUR_BYTES {
         return None;
     }
@@ -667,26 +749,15 @@ pub fn save_state(state: &PersistedState) {
     let sub_url = state
         .sub_url
         .as_deref()
-        .unwrap_or("")
-        .replace(['\n', '\r'], "");
+        .map(|s| s.replace(['\n', '\r'], ""))
+        .filter(|s| !s.is_empty())
+        .map(|s| crate::crypto::encrypt_string(&s))
+        .unwrap_or_default();
     let sub_name = state
         .sub_name
         .as_deref()
         .unwrap_or("")
         .replace(['\n', '\r'], " ");
-    let sub_used = state
-        .sub_used_gb
-        .map(|v| format!("{v:.3}"))
-        .unwrap_or_default();
-    let sub_rem = state
-        .sub_remaining_gb
-        .map(|v| format!("{v:.3}"))
-        .unwrap_or_default();
-    let sub_tot = state
-        .sub_total_gb
-        .map(|v| format!("{v:.3}"))
-        .unwrap_or_default();
-
     let hidden_ids = state
         .hidden_node_ids
         .iter()
@@ -700,9 +771,6 @@ pub fn save_state(state: &PersistedState) {
          xray_path={xray_path}\n\
          sub_url={sub_url}\n\
          sub_name={sub_name}\n\
-         sub_used_gb={sub_used}\n\
-         sub_remaining_gb={sub_rem}\n\
-         sub_total_gb={sub_tot}\n\
          panel_alpha_pct={:.2}\n\
          panel_blur_px={:.2}\n\
          bg_dim_pct={:.2}\n\
@@ -719,7 +787,6 @@ pub fn save_state(state: &PersistedState) {
          start_minimized={}\n\
          minimize_to_tray_on_close={}\n\
          remember_connection={}\n\
-         was_connected={}\n\
          auto_reconnect={}\n\
          auto_ping_on_start={}\n\
          ping_yellow_ms={}\n\
@@ -732,7 +799,6 @@ pub fn save_state(state: &PersistedState) {
          setting_ipv6={}\n\
          send_hwid={}\n\
          setting_kill_switch={}\n\
-         tun_authorized={}\n\
          domain_strategy={strategy}\n\
          default_outbound={def_out}\n\
          socks_port={}\n\
@@ -765,7 +831,6 @@ pub fn save_state(state: &PersistedState) {
         state.start_minimized,
         state.minimize_to_tray_on_close,
         state.remember_connection,
-        state.was_connected,
         state.auto_reconnect,
         state.auto_ping_on_start,
         state.ping_yellow_ms,
@@ -777,7 +842,6 @@ pub fn save_state(state: &PersistedState) {
         state.setting_ipv6,
         state.send_hwid,
         state.setting_kill_switch,
-        state.tun_authorized,
         state.socks_port,
         state.http_port,
         state.allow_lan,
@@ -796,6 +860,7 @@ pub fn save_state(state: &PersistedState) {
 pub fn load_state() -> PersistedState {
     let mut state = PersistedState::default();
     let Ok(raw) = fs::read_to_string(settings_path()) else {
+        apply_runtime_state(&mut state);
         return state;
     };
 
@@ -823,7 +888,7 @@ pub fn load_state() -> PersistedState {
                 state.sub_url = if v.is_empty() {
                     None
                 } else {
-                    Some(v.to_string())
+                    crate::crypto::decrypt_string(v).filter(|s| !s.is_empty())
                 };
             }
             "sub_name" => {
@@ -1123,6 +1188,8 @@ pub fn load_state() -> PersistedState {
         }
     }
 
+    apply_runtime_state(&mut state);
+
     if state.ping_red_ms < state.ping_yellow_ms {
         state.ping_red_ms = state.ping_yellow_ms;
     }
@@ -1210,6 +1277,7 @@ mod tests {
             opt_mux: true,
         };
         save_state(&state);
+        save_runtime_state(&state);
         save_background_bytes(b"fake-image-bytes").unwrap();
 
         let loaded = load_state();

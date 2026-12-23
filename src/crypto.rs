@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Nonce};
@@ -11,27 +12,48 @@ use crate::storage;
 
 const ENC_PREFIX: &str = "enc:v1:";
 
+static CACHED_KEY: OnceLock<Zeroizing<[u8; 32]>> = OnceLock::new();
+
 fn key_file_path() -> PathBuf {
     storage::app_data_dir().join(".master.key")
 }
 
 #[cfg(not(windows))]
-fn load_or_create_keyring_key() -> Option<Zeroizing<[u8; 32]>> {
-    let entry = keyring::Entry::new("animeshield", "master-key").ok()?;
-    if let Ok(hex_str) = entry.get_password()
-        && let Ok(raw) = B64.decode(hex_str.trim())
-        && raw.len() == 32
-    {
-        let mut key = Zeroizing::new([0u8; 32]);
-        key.copy_from_slice(&raw);
-        return Some(key);
+fn load_or_create_keyring_key() -> Result<Zeroizing<[u8; 32]>, String> {
+    let entry = keyring::Entry::new("animeshield", "master-key")
+        .map_err(|e| format!("keyring init failed: {e}"))?;
+    match entry.get_password() {
+        Ok(b64_str) => {
+            let raw = B64
+                .decode(b64_str.trim())
+                .map_err(|e| format!("keyring key decode failed: {e}"))?;
+            if raw.len() != 32 {
+                return Err("keyring key has invalid length".into());
+            }
+            let mut key = Zeroizing::new([0u8; 32]);
+            key.copy_from_slice(&raw);
+            Ok(key)
+        }
+        Err(keyring::Error::NoEntry) => {
+            // Reuse existing local key file if migrating from file fallback.
+            let path = key_file_path();
+            let key = if let Ok(bytes) = fs::read(&path)
+                && bytes.len() == 32
+            {
+                let mut k = Zeroizing::new([0u8; 32]);
+                k.copy_from_slice(&bytes);
+                k
+            } else {
+                Zeroizing::new(generate_key_bytes())
+            };
+            let encoded = B64.encode(*key);
+            entry
+                .set_password(&encoded)
+                .map_err(|e| format!("keyring store failed: {e}"))?;
+            Ok(key)
+        }
+        Err(e) => Err(format!("keyring unavailable: {e}")),
     }
-    let key = Zeroizing::new(generate_key_bytes());
-    let encoded = B64.encode(*key);
-    if entry.set_password(&encoded).is_ok() {
-        return Some(key);
-    }
-    None
 }
 
 fn generate_key_bytes() -> [u8; 32] {
@@ -41,29 +63,56 @@ fn generate_key_bytes() -> [u8; 32] {
     out
 }
 
-fn load_or_create_master_key() -> Zeroizing<[u8; 32]> {
+fn load_or_create_master_key() -> Result<Zeroizing<[u8; 32]>, String> {
+    if let Some(cached) = CACHED_KEY.get() {
+        return Ok(Zeroizing::new(**cached));
+    }
+
     #[cfg(not(windows))]
-    if let Some(key) = load_or_create_keyring_key() {
-        return key;
-    }
+    let key = match load_or_create_keyring_key() {
+        Ok(k) => k,
+        Err(err) => {
+            // Only fall back to local key file if keyring has no usable backend and file exists,
+            // or if there is no keyring at all; never overwrite an existing locked keyring key.
+            let path = key_file_path();
+            if let Ok(bytes) = fs::read(&path)
+                && bytes.len() == 32
+            {
+                let mut k = Zeroizing::new([0u8; 32]);
+                k.copy_from_slice(&bytes);
+                k
+            } else {
+                return Err(err);
+            }
+        }
+    };
 
-    let path = key_file_path();
-    if let Ok(bytes) = fs::read(&path)
-        && bytes.len() == 32
-    {
-        let mut key = Zeroizing::new([0u8; 32]);
-        key.copy_from_slice(&bytes);
-        return key;
-    }
+    #[cfg(windows)]
+    let key = {
+        let path = key_file_path();
+        if let Ok(bytes) = fs::read(&path)
+            && bytes.len() == 32
+        {
+            let mut k = Zeroizing::new([0u8; 32]);
+            k.copy_from_slice(&bytes);
+            k
+        } else {
+            let k = Zeroizing::new(generate_key_bytes());
+            let _ = storage::atomic_write_public(&path, &*k, true);
+            k
+        }
+    };
 
-    let key = Zeroizing::new(generate_key_bytes());
-    let _ = storage::atomic_write_public(&path, &*key, true);
-    key
+    let _ = CACHED_KEY.set(Zeroizing::new(*key));
+    Ok(key)
 }
 
 /// Encrypts UTF-8 plaintext with AES-256-GCM. Returns `"enc:v1:<base64(nonce||ciphertext)>"`.
 pub fn encrypt_string(plaintext: &str) -> String {
-    let key = load_or_create_master_key();
+    let Ok(key) = load_or_create_master_key() else {
+        eprintln!("animeshield: master key unavailable; refusing to overwrite with a new key");
+        return plaintext.to_string();
+    };
     let Ok(cipher) = Aes256Gcm::new_from_slice(&*key) else {
         return plaintext.to_string();
     };
@@ -86,7 +135,7 @@ pub fn decrypt_string(input: &str) -> Option<String> {
     if blob.len() < 13 {
         return None;
     }
-    let key = load_or_create_master_key();
+    let key = load_or_create_master_key().ok()?;
     let cipher = Aes256Gcm::new_from_slice(&*key).ok()?;
     let nonce = Nonce::from_slice(&blob[..12]);
     let pt = cipher.decrypt(nonce, &blob[12..]).ok()?;

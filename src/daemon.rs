@@ -516,7 +516,7 @@ impl DaemonState {
         let helper_ready = use_pkexec && xray::is_tun_helper_ready(&bin_path, self.saved.tun_authorized);
         if helper_ready && !self.saved.tun_authorized {
             self.saved.tun_authorized = true;
-            storage::save_state(&self.saved);
+            storage::save_runtime_state(&self.saved);
         }
         let tun_auth = self.saved.tun_authorized;
 
@@ -558,7 +558,7 @@ impl DaemonState {
                 self.connect_started_at = Some(Instant::now());
                 if !self.saved.was_connected {
                     self.saved.was_connected = true;
-                    storage::save_state(&self.saved);
+                    storage::save_runtime_state(&self.saved);
                 }
                 if self.saved.tunnel_mode == TunnelMode::SystemProxy {
                     let sp = self.saved.socks_port;
@@ -627,7 +627,7 @@ impl DaemonState {
         }
         if !silent && self.saved.was_connected {
             self.saved.was_connected = false;
-            storage::save_state(&self.saved);
+            storage::save_runtime_state(&self.saved);
         }
         self.sync_tray();
         if !silent {
@@ -778,7 +778,7 @@ impl DaemonState {
                     self.saved.sub_used_gb = Some(t.used_gb);
                     self.saved.sub_remaining_gb = t.remaining_gb;
                     self.saved.sub_total_gb = t.total_gb;
-                    storage::save_state(&self.saved);
+                    storage::save_runtime_state(&self.saved);
                 }
                 Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
                     self.traffic_rx = None;
@@ -849,7 +849,7 @@ impl DaemonState {
                 if self.saved.tun_authorized || self.saved.was_connected {
                     self.saved.tun_authorized = false;
                     self.saved.was_connected = false;
-                    storage::save_state(&self.saved);
+                    storage::save_runtime_state(&self.saved);
                 }
                 self.push_log(LogLevel::Warn, "pkexec authorization dismissed or failed");
                 self.notify("Авторизация pkexec отменена");
@@ -912,7 +912,7 @@ impl DaemonState {
                             .is_some_and(|p| p.used_helper_install);
                         if used_install && Path::new(xray::TUN_HELPER_PATH).is_file() {
                             self.saved.tun_authorized = true;
-                            storage::save_state(&self.saved);
+                            storage::save_runtime_state(&self.saved);
                             self.push_log(
                                 LogLevel::Ok,
                                 "pkexec для TUN запомнен — повторный ввод пароля не потребуется",
@@ -1152,16 +1152,11 @@ fn contains_ascii_icase(haystack: &str, needle_lower: &[u8]) -> bool {
 
 #[cfg(not(unix))]
 fn generate_ipc_token() -> String {
-    use sha2::Digest;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let mut h = sha2::Sha256::new();
-    h.update(now.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    let digest = h.finalize();
-    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    use aes_gcm::aead::OsRng;
+    use aes_gcm::aead::rand_core::RngCore as _;
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn handle_daemon_cmd(state: &mut DaemonState, cmd: DaemonCmd) -> (DaemonResp, bool) {
@@ -1220,6 +1215,35 @@ impl Drop for EndpointGuard {
 }
 
 #[cfg(not(unix))]
+struct WindowsLockGuard {
+    _file: fs::File,
+    path: PathBuf,
+}
+
+#[cfg(not(unix))]
+impl Drop for WindowsLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(not(unix))]
+fn try_acquire_windows_daemon_lock(dir: &Path) -> Option<WindowsLockGuard> {
+    let lock_path = dir.join("daemon.lock");
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+    {
+        Ok(file) => Some(WindowsLockGuard {
+            _file: file,
+            path: lock_path,
+        }),
+        Err(_) => None,
+    }
+}
+
+#[cfg(not(unix))]
 pub fn run_headless_daemon() {
     use std::net::TcpListener;
 
@@ -1229,6 +1253,13 @@ pub fn run_headless_daemon() {
 
     let dir = storage::app_data_dir();
     let _ = storage::ensure_private_dir(&dir);
+
+    let Some(_lock) = try_acquire_windows_daemon_lock(&dir) else {
+        // Another instance is starting up; wait briefly and try waking it.
+        std::thread::sleep(Duration::from_millis(150));
+        let _ = try_wake_existing_daemon();
+        return;
+    };
 
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(l) => l,

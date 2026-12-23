@@ -202,6 +202,7 @@ pub enum Message {
     SelectPendingScale(u16),
     ApplyUiScale,
     PickBackground,
+    BackgroundFilePicked(Option<std::path::PathBuf>),
     SelectSettingsTab(SettingsTab),
     ApplyTheme(&'static str),
     BgDecoded(u64, Result<Option<(String, BgCache)>, String>),
@@ -212,7 +213,7 @@ pub enum Message {
     CloseModal,
     ModalEditorAction(text_editor::Action),
     SubmitImport,
-    SubscriptionFetched(Result<xray::SubscriptionResult, String>),
+    SubscriptionFetched(u64, bool, Result<xray::SubscriptionResult, String>),
     RefreshSubscription,
     RefreshSingleSubscription(String),
     DeleteSubscription(String),
@@ -296,6 +297,7 @@ pub struct AnimeShieldApp {
     sub_url: Option<String>,
     sub_name: Option<String>,
     sub_loading: bool,
+    sub_fetch_gen: u64,
     subscriptions: Vec<SubscriptionEntry>,
 
     panel_alpha_pct: f32,
@@ -461,6 +463,7 @@ impl AnimeShieldApp {
             sub_url: saved.sub_url.clone(),
             sub_name: saved.sub_name.clone(),
             sub_loading: false,
+            sub_fetch_gen: 0,
             subscriptions: {
                 let mut subs = storage::load_subscriptions();
                 if subs.is_empty()
@@ -721,8 +724,9 @@ impl AnimeShieldApp {
         storage::save_state(&self.persisted_state());
     }
 
-    fn flush_dirty_inputs(&mut self) -> bool {
-        let mut changed = false;
+    fn flush_dirty_inputs(&mut self) -> (bool, bool) {
+        let mut visual_changed = false;
+        let mut core_changed = false;
         if let Ok(ms) = self.ping_yellow_input.trim().parse::<u32>()
             && ms > 0
             && ms != self.ping_yellow_ms
@@ -733,7 +737,7 @@ impl AnimeShieldApp {
                 self.ping_red_ms = ms;
                 self.ping_red_input = ms.to_string();
             }
-            changed = true;
+            visual_changed = true;
         }
         if let Ok(ms) = self.ping_red_input.trim().parse::<u32>()
             && ms > 0
@@ -742,38 +746,46 @@ impl AnimeShieldApp {
             if clamped != self.ping_red_ms {
                 self.ping_red_ms = clamped;
                 self.ping_red_input = clamped.to_string();
-                changed = true;
+                visual_changed = true;
             }
         }
-        if let Ok(p) = self.http_port_input.trim().parse::<u16>()
-            && p >= 1024
-            && p != self.socks_port
-            && p != self.http_port
-        {
-            self.http_port = p;
-            self.http_port_input = p.to_string();
-            changed = true;
+        if self.http_port_input.trim() != self.http_port.to_string() {
+            if let Ok(p) = self.http_port_input.trim().parse::<u16>()
+                && p >= 1024
+                && p != self.socks_port
+            {
+                self.http_port = p;
+                self.http_port_input = p.to_string();
+                core_changed = true;
+            } else {
+                self.http_port_input = self.http_port.to_string();
+                self.notify("Некорректный HTTP порт (1024–65535, отличный от SOCKS)");
+            }
         }
-        if let Ok(p) = self.socks_port_input.trim().parse::<u16>()
-            && p >= 1024
-            && p != self.http_port
-            && p != self.socks_port
-        {
-            self.socks_port = p;
-            self.socks_port_input = p.to_string();
-            changed = true;
+        if self.socks_port_input.trim() != self.socks_port.to_string() {
+            if let Ok(p) = self.socks_port_input.trim().parse::<u16>()
+                && p >= 1024
+                && p != self.http_port
+            {
+                self.socks_port = p;
+                self.socks_port_input = p.to_string();
+                core_changed = true;
+            } else {
+                self.socks_port_input = self.socks_port.to_string();
+                self.notify("Некорректный SOCKS порт (1024–65535, отличный от HTTP)");
+            }
         }
         if let Ok(m) = self.tun_mtu_input.trim().parse::<u16>() {
             let clamped = m.clamp(1280, 9000);
             if clamped != self.tun_mtu {
                 self.tun_mtu = clamped;
                 self.tun_mtu_input = clamped.to_string();
-                changed = true;
+                core_changed = true;
             }
         }
         if self.dns_dirty {
             self.dns_dirty = false;
-            changed = true;
+            core_changed = true;
         }
         if self.tun_name_dirty {
             self.tun_name_dirty = false;
@@ -781,10 +793,11 @@ impl AnimeShieldApp {
                 self.tun_name = valid;
             } else {
                 self.tun_name = "animeshield0".into();
+                self.notify("Некорректное имя TUN-интерфейса; сброшено на animeshield0");
             }
-            changed = true;
+            core_changed = true;
         }
-        changed
+        (visual_changed, core_changed)
     }
 
     fn save_rules_and_reload(&mut self) {
@@ -1078,11 +1091,11 @@ impl AnimeShieldApp {
                 return window::oldest().and_then(window::toggle_maximize);
             }
             Message::WindowClose => {
-                let dirty = self.flush_dirty_inputs();
+                let (_visual_dirty, core_dirty) = self.flush_dirty_inputs();
                 storage::save_state(&self.persisted_state());
                 if !self.minimize_to_tray_on_close {
                     let _ = daemon::send_cmd(&DaemonCmd::Quit);
-                } else if dirty {
+                } else if core_dirty {
                     let _ = daemon::send_cmd(&DaemonCmd::ReloadConfig {
                         restart_if_active: true,
                     });
@@ -1091,8 +1104,11 @@ impl AnimeShieldApp {
             }
 
             Message::SelectPane(p) => {
-                if self.flush_dirty_inputs() {
+                let (visual_dirty, core_dirty) = self.flush_dirty_inputs();
+                if core_dirty {
                     self.persist_and_reload(true);
+                } else if visual_dirty {
+                    self.persist_visual_only();
                 }
                 let prev = self.pane;
                 self.pane = p;
@@ -1140,6 +1156,8 @@ impl AnimeShieldApp {
                 }
             }
             Message::DeleteGroup(group) => {
+                self.sub_fetch_gen = self.sub_fetch_gen.wrapping_add(1);
+                self.sub_loading = false;
                 self.subscriptions.retain(|s| s.name != group);
                 let before = self.nodes.len();
                 self.nodes.retain(|n| n.group != group);
@@ -1688,7 +1706,7 @@ impl AnimeShieldApp {
                     return Task::perform(
                         spawn_image_work(move || {
                             let (tw, th, rgba) = storage::load_bg_thumb_rgba()?;
-                            let blur_rgba = blur_rgba_buf(rgba, tw, th, blur_px);
+                            let blur_rgba = blur_rgba_buf(&rgba, tw, th, blur_px);
                             storage::save_bg_blur_cache(tw, th, blur_px, &blur_rgba);
                             Some((tw, th, blur_rgba))
                         }),
@@ -1866,13 +1884,9 @@ impl AnimeShieldApp {
                 );
             }
             Message::PickBackground => {
-                self.bg_gen = self.bg_gen.wrapping_add(1);
-                let req_gen = self.bg_gen;
-                let blur = self.panel_blur_px;
-                let max_dim = bg_max_dim(self.window_size, self.monitor_scale);
                 return Task::perform(
-                    spawn_blocking(move || {
-                        let Some(path) = rfd::FileDialog::new()
+                    spawn_blocking(|| {
+                        rfd::FileDialog::new()
                             .set_title("Выбрать фоновое изображение")
                             .add_filter(
                                 "Изображения",
@@ -1884,9 +1898,18 @@ impl AnimeShieldApp {
                             )
                             .add_filter("Все файлы", &["*"])
                             .pick_file()
-                        else {
-                            return Ok(None);
-                        };
+                    }),
+                    |path| Message::BackgroundFilePicked(path.flatten()),
+                );
+            }
+            Message::BackgroundFilePicked(None) => {}
+            Message::BackgroundFilePicked(Some(path)) => {
+                self.bg_gen = self.bg_gen.wrapping_add(1);
+                let req_gen = self.bg_gen;
+                let blur = self.panel_blur_px;
+                let max_dim = bg_max_dim(self.window_size, self.monitor_scale);
+                return Task::perform(
+                    spawn_image_work(move || {
                         let name = path
                             .file_name()
                             .and_then(|n| n.to_str())
@@ -1980,12 +2003,16 @@ impl AnimeShieldApp {
                         return Task::none();
                     }
                     self.sub_loading = true;
+                    self.sub_fetch_gen = self.sub_fetch_gen.wrapping_add(1);
+                    let fetch_gen = self.sub_fetch_gen;
                     let prefix = format!("s-{}", self.next_rand());
                     let send_hwid = self.send_hwid;
                     return Task::perform(
                         spawn_blocking(move || xray::fetch_subscription(&val, &prefix, send_hwid)),
-                        |res| {
+                        move |res| {
                             Message::SubscriptionFetched(
+                                fetch_gen,
+                                true,
                                 res.unwrap_or_else(|| Err("Фоновый поток прерван".into())),
                             )
                         },
@@ -2038,12 +2065,16 @@ impl AnimeShieldApp {
                     && !self.sub_loading
                 {
                     self.sub_loading = true;
+                    self.sub_fetch_gen = self.sub_fetch_gen.wrapping_add(1);
+                    let fetch_gen = self.sub_fetch_gen;
                     let prefix = format!("s-{}", self.next_rand());
                     let send_hwid = self.send_hwid;
                     return Task::perform(
                         spawn_blocking(move || xray::fetch_subscription(&url, &prefix, send_hwid)),
-                        |res| {
+                        move |res| {
                             Message::SubscriptionFetched(
+                                fetch_gen,
+                                false,
                                 res.unwrap_or_else(|| Err("Фоновый поток прерван".into())),
                             )
                         },
@@ -2056,12 +2087,16 @@ impl AnimeShieldApp {
                 {
                     let url = sub.url.clone();
                     self.sub_loading = true;
+                    self.sub_fetch_gen = self.sub_fetch_gen.wrapping_add(1);
+                    let fetch_gen = self.sub_fetch_gen;
                     let prefix = format!("s-{}", self.next_rand());
                     let send_hwid = self.send_hwid;
                     return Task::perform(
                         spawn_blocking(move || xray::fetch_subscription(&url, &prefix, send_hwid)),
-                        |res| {
+                        move |res| {
                             Message::SubscriptionFetched(
+                                fetch_gen,
+                                false,
                                 res.unwrap_or_else(|| Err("Фоновый поток прерван".into())),
                             )
                         },
@@ -2072,10 +2107,15 @@ impl AnimeShieldApp {
                 let Some(pos) = self.subscriptions.iter().position(|s| s.id == sub_id) else {
                     return Task::none();
                 };
+                self.sub_fetch_gen = self.sub_fetch_gen.wrapping_add(1);
+                self.sub_loading = false;
                 let removed = self.subscriptions.remove(pos);
                 self.nodes.retain(|n| n.group != removed.name);
                 self.hidden_node_ids
                     .retain(|id| self.nodes.iter().any(|n| &n.id == id));
+                if self.selected_group.as_deref() == Some(removed.name.as_str()) {
+                    self.selected_group = None;
+                }
                 if !self.nodes.iter().any(|n| n.id == self.selected_id) {
                     self.selected_id = self
                         .nodes
@@ -2103,10 +2143,12 @@ impl AnimeShieldApp {
                 self.persist_and_reload(true);
                 self.notify(format!("Подписка удалена: {}", removed.name));
             }
-            Message::SubscriptionFetched(Ok(res)) => {
+            Message::SubscriptionFetched(fetch_gen, is_import, Ok(res)) => {
+                if fetch_gen != self.sub_fetch_gen {
+                    return Task::none();
+                }
                 self.sub_loading = false;
                 let count = res.nodes.len();
-                let demo_ids = ["jp", "sg", "fi", "de", "nl", "us"];
                 let prev_name = self
                     .subscriptions
                     .iter()
@@ -2116,8 +2158,7 @@ impl AnimeShieldApp {
                     .nodes
                     .iter()
                     .filter(|n| {
-                        !demo_ids.contains(&n.id.as_str())
-                            && n.group != res.sub_name
+                        n.group != res.sub_name
                             && prev_name.as_deref().is_none_or(|p| n.group != p)
                     })
                     .cloned()
@@ -2132,7 +2173,9 @@ impl AnimeShieldApp {
                     .find(|n| n.group == res.sub_name)
                     .or_else(|| self.nodes.first())
                 {
-                    self.selected_id = first.id.clone();
+                    if is_import || !self.nodes.iter().any(|n| n.id == self.selected_id) {
+                        self.selected_id = first.id.clone();
+                    }
                 } else {
                     self.selected_id.clear();
                 }
@@ -2162,13 +2205,18 @@ impl AnimeShieldApp {
                         total_gb,
                     });
                 }
-                self.selected_group = Some(res.sub_name.clone());
-                self.sub_url = Some(res.sub_url);
-                self.sub_name = Some(res.sub_name);
-                if used_gb.is_some() {
-                    self.used_gb = used_gb;
-                    self.remaining_gb = remaining_gb;
-                    self.total_gb = total_gb;
+                let is_active = is_import
+                    || self.sub_url.is_none()
+                    || self.sub_url.as_deref() == Some(res.sub_url.as_str());
+                if is_active {
+                    self.selected_group = Some(res.sub_name.clone());
+                    self.sub_url = Some(res.sub_url);
+                    self.sub_name = Some(res.sub_name);
+                    if used_gb.is_some() {
+                        self.used_gb = used_gb;
+                        self.remaining_gb = remaining_gb;
+                        self.total_gb = total_gb;
+                    }
                 }
                 storage::save_subscriptions(&self.subscriptions);
                 storage::save_custom_nodes(&self.nodes);
@@ -2178,7 +2226,10 @@ impl AnimeShieldApp {
                 }
                 self.notify(format!("Подписка обновлена: {count} узлов"));
             }
-            Message::SubscriptionFetched(Err(e)) => {
+            Message::SubscriptionFetched(fetch_gen, _, Err(e)) => {
+                if fetch_gen != self.sub_fetch_gen {
+                    return Task::none();
+                }
                 self.sub_loading = false;
                 self.notify(format!("Ошибка подписки: {e}"));
             }
@@ -4262,7 +4313,7 @@ fn decode_to_bg_cache(bytes: &[u8], blur_px: f32, max_dim: u32) -> Result<BgCach
     let (sharp_w, sharp_h, sharp_rgba) = resize_rgba_fast(raw.as_raw(), raw_w, raw_h, max_dim);
     drop(raw);
     let (thumb_w, thumb_h, thumb_rgba) = resize_rgba_fast(&sharp_rgba, sharp_w, sharp_h, 320);
-    let blur_rgba = blur_rgba_buf(thumb_rgba.clone(), thumb_w, thumb_h, blur_px);
+    let blur_rgba = blur_rgba_buf(&thumb_rgba, thumb_w, thumb_h, blur_px);
 
     Ok(BgCache {
         sharp_w,
@@ -4276,13 +4327,13 @@ fn decode_to_bg_cache(bytes: &[u8], blur_px: f32, max_dim: u32) -> Result<BgCach
     })
 }
 
-fn blur_rgba_buf(raw: Vec<u8>, w: u32, h: u32, blur_px: f32) -> Vec<u8> {
+fn blur_rgba_buf(raw: &[u8], w: u32, h: u32, blur_px: f32) -> Vec<u8> {
     let sigma = (blur_px * 0.35).clamp(0.0, 14.0);
     if sigma < 0.25 {
-        return raw;
+        return raw.to_vec();
     }
-    let Some(img) = image::RgbaImage::from_raw(w, h, raw) else {
-        return Vec::new();
+    let Some(img) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, raw) else {
+        return raw.to_vec();
     };
     image::imageops::blur(&img, sigma).into_raw()
 }
