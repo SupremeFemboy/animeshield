@@ -352,9 +352,28 @@ pub fn is_tun_helper_ready(bin_path: &Path, _tun_authorized: bool) -> bool {
         if !marker_ok {
             return false;
         }
-        // Verify root-installed xray matches embedded SHA-256 so upgrades refresh root core
-        fs::metadata(&root_xray).is_ok_and(|m| m.len() == EMBEDDED_XRAY_LEN)
-            && sha256_file(&root_xray).is_ok_and(|h| h == EMBEDDED_XRAY_SHA256)
+        // Verify root-installed xray matches embedded SHA-256 (cached by len + mtime)
+        let Ok(meta) = fs::metadata(&root_xray) else {
+            return false;
+        };
+        if meta.len() != EMBEDDED_XRAY_LEN {
+            return false;
+        }
+        let mtime = meta.modified().ok();
+        static HELPER_HASH_CACHE: std::sync::Mutex<Option<(u64, Option<std::time::SystemTime>, bool)>> =
+            std::sync::Mutex::new(None);
+        if let Ok(guard) = HELPER_HASH_CACHE.lock()
+            && let Some((c_len, c_mtime, c_ok)) = *guard
+            && c_len == meta.len()
+            && c_mtime == mtime
+        {
+            return c_ok;
+        }
+        let ok = sha256_file(&root_xray).is_ok_and(|h| h == EMBEDDED_XRAY_SHA256);
+        if let Ok(mut guard) = HELPER_HASH_CACHE.lock() {
+            *guard = Some((meta.len(), mtime, ok));
+        }
+        ok
     }
     #[cfg(not(unix))]
     {
@@ -1446,18 +1465,9 @@ pub fn list_running_process_names() -> Vec<String> {
             }
             let p_dir = entry.path();
 
-            // Skip processes owned by other users / root / system accounts
-            let proc_uid = File::open(p_dir.join("status")).ok().and_then(|f| {
-                let mut reader = BufReader::new(f);
-                let mut line = String::with_capacity(64);
-                while reader.read_line(&mut line).ok()? > 0 {
-                    if let Some(rest) = line.strip_prefix("Uid:") {
-                        return rest.split_whitespace().next()?.parse::<u32>().ok();
-                    }
-                    line.clear();
-                }
-                None
-            });
+            // Skip processes owned by other users / root / system accounts via a single stat() call
+            use std::os::unix::fs::MetadataExt as _;
+            let proc_uid = fs::metadata(&p_dir).ok().map(|m| m.uid());
             if proc_uid != Some(my_uid) {
                 continue;
             }
@@ -1932,17 +1942,26 @@ pub fn measure_nodes_latency(
         let bypass_iface = find_bypass_tun_iface(&tun_name);
         let worker_count = nodes.len().clamp(1, 24);
         let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(nodes)));
+        let dns_cache: std::sync::Arc<std::sync::Mutex<HashMap<String, Vec<IpAddr>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
         let mut handles = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
             let tx_n = tx.clone();
             let iface = bypass_iface.clone();
             let q = std::sync::Arc::clone(&queue);
+            let cache = std::sync::Arc::clone(&dns_cache);
             handles.push(std::thread::spawn(move || {
                 loop {
                     let next = q.lock().ok().and_then(|mut g| g.pop_front());
                     let Some((id, host, port)) = next else { break };
-                    let ms = direct_tcp_ping(&host, port, Duration::from_millis(1500), iface.as_deref())
-                        .unwrap_or(PING_UNREACHABLE);
+                    let ms = direct_tcp_ping(
+                        &host,
+                        port,
+                        Duration::from_millis(1500),
+                        iface.as_deref(),
+                        Some(&cache),
+                    )
+                    .unwrap_or(PING_UNREACHABLE);
                     if tx_n.send((id, ms)).is_err() {
                         break;
                     }
@@ -2031,8 +2050,14 @@ fn is_tun_iface_name(iface: &str) -> bool {
         || iface.starts_with("utun")
 }
 
-fn direct_tcp_ping(host: &str, port: u16, timeout: Duration, bypass_iface: Option<&str>) -> Option<u32> {
-    let addrs = resolve_direct_addrs(host, port, bypass_iface);
+fn direct_tcp_ping(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    bypass_iface: Option<&str>,
+    dns_cache: Option<&std::sync::Mutex<HashMap<String, Vec<IpAddr>>>>,
+) -> Option<u32> {
+    let addrs = resolve_direct_addrs(host, port, bypass_iface, dns_cache);
     if addrs.is_empty() {
         return None;
     }
@@ -2044,14 +2069,26 @@ fn direct_tcp_ping(host: &str, port: u16, timeout: Duration, bypass_iface: Optio
     None
 }
 
-fn resolve_direct_addrs(host: &str, port: u16, bypass_iface: Option<&str>) -> Vec<SocketAddr> {
+fn resolve_direct_addrs(
+    host: &str,
+    port: u16,
+    bypass_iface: Option<&str>,
+    dns_cache: Option<&std::sync::Mutex<HashMap<String, Vec<IpAddr>>>>,
+) -> Vec<SocketAddr> {
     let trimmed = host.trim();
     if let Ok(ip) = trimmed.parse::<IpAddr>() {
         return vec![SocketAddr::new(ip, port)];
     }
 
+    if let Some(cache) = dns_cache
+        && let Ok(g) = cache.lock()
+        && let Some(cached_ips) = g.get(trimmed)
+    {
+        return cached_ips.iter().map(|&ip| SocketAddr::new(ip, port)).collect();
+    }
+
     if let Some(iface) = bypass_iface {
-        let mut out = Vec::new();
+        let mut ips_out = Vec::new();
         for dns in [
             SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53),
             SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 53),
@@ -2059,21 +2096,33 @@ fn resolve_direct_addrs(host: &str, port: u16, bypass_iface: Option<&str>) -> Ve
             if let Some(ips) = query_dns_direct(trimmed, dns, iface) {
                 for ip in ips {
                     if !is_fakedns_ip(ip) {
-                        out.push(SocketAddr::new(ip, port));
+                        ips_out.push(ip);
                     }
                 }
-                if !out.is_empty() {
-                    return out;
+                if !ips_out.is_empty() {
+                    if let Some(cache) = dns_cache
+                        && let Ok(mut g) = cache.lock()
+                    {
+                        g.insert(trimmed.to_string(), ips_out.clone());
+                    }
+                    return ips_out.into_iter().map(|ip| SocketAddr::new(ip, port)).collect();
                 }
             }
         }
     }
 
-    format!("{trimmed}:{port}")
+    let resolved: Vec<IpAddr> = format!("{trimmed}:{port}")
         .to_socket_addrs()
         .ok()
-        .map(|it| it.filter(|a| !is_fakedns_ip(a.ip())).collect())
-        .unwrap_or_default()
+        .map(|it| it.map(|a| a.ip()).filter(|ip| !is_fakedns_ip(*ip)).collect())
+        .unwrap_or_default();
+    if !resolved.is_empty()
+        && let Some(cache) = dns_cache
+        && let Ok(mut g) = cache.lock()
+    {
+        g.insert(trimmed.to_string(), resolved.clone());
+    }
+    resolved.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
 }
 
 fn is_fakedns_ip(ip: IpAddr) -> bool {
@@ -2649,6 +2698,16 @@ fn strip_prefix_icase<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
+fn shared_http_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into()
+    })
+}
+
 pub fn fetch_subscription_traffic(raw_url: &str, send_hwid: bool) -> Option<SubscriptionTraffic> {
     let trimmed = raw_url.trim();
     let url = if let Some(b64) = strip_prefix_icase(trimmed, "sub://") {
@@ -2661,10 +2720,7 @@ pub fn fetch_subscription_traffic(raw_url: &str, send_hwid: bool) -> Option<Subs
     if strip_prefix_icase(&url, "https://").is_none() && strip_prefix_icase(&url, "http://").is_none() {
         return None;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
+    let agent = shared_http_agent();
     let hwid = if send_hwid { Some(compute_hwid()) } else { None };
     let os_name = if cfg!(target_os = "windows") { "Windows" } else { "Linux" };
     // Fast path: try HEAD first to avoid downloading/parsing full node list
@@ -2767,10 +2823,7 @@ pub fn fetch_subscription(
         return Err("Ожидается http:// или https:// URL подписки".into());
     }
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .into();
+    let agent = shared_http_agent();
 
     let mut req = agent
         .get(&url)
@@ -2857,13 +2910,11 @@ pub fn parse_subscription_payload(
 
     let mut nodes = extract_share_links(trimmed, group_name, id_prefix);
 
-    if nodes.is_empty() {
-        let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
-        if let Some(decoded_bytes) = base64_decode(&compact)
-            && let Ok(decoded_text) = String::from_utf8(decoded_bytes)
-        {
-            nodes = extract_share_links(&decoded_text, group_name, id_prefix);
-        }
+    if nodes.is_empty()
+        && let Some(decoded_bytes) = base64_decode(trimmed)
+        && let Ok(decoded_text) = String::from_utf8(decoded_bytes)
+    {
+        nodes = extract_share_links(&decoded_text, group_name, id_prefix);
     }
 
     if nodes.is_empty()
@@ -3215,8 +3266,7 @@ fn extract_userinfo_from_body(body: &str) -> Option<SubscriptionTraffic> {
     if let Some(t) = find_userinfo_comment(body) {
         return Some(t);
     }
-    let compact: String = body.trim().chars().filter(|c| !c.is_whitespace()).collect();
-    let decoded = base64_decode(&compact).and_then(|b| String::from_utf8(b).ok())?;
+    let decoded = base64_decode(body.trim()).and_then(|b| String::from_utf8(b).ok())?;
     find_userinfo_comment(&decoded)
 }
 
@@ -3941,39 +3991,33 @@ fn hex_val(b: u8) -> Option<u8> {
 }
 
 fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
-        .map(|b| match b {
-            b'-' => b'+',
-            b'_' => b'/',
-            _ => b,
-        })
-        .collect();
-
-    if clean.len() % 4 == 1 {
-        return None;
-    }
-
-    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
     let mut buf = 0u32;
     let mut bits = 0u8;
-    for b in clean {
+    let mut count = 0usize;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() || b == b'=' {
+            continue;
+        }
         let val = match b {
             b'A'..=b'Z' => b - b'A',
             b'a'..=b'z' => b - b'a' + 26,
             b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
             _ => return None,
         };
         buf = (buf << 6) | (val as u32);
         bits += 6;
+        count += 1;
         if bits >= 8 {
             bits -= 8;
             out.push((buf >> bits) as u8);
             buf &= (1 << bits) - 1;
         }
+    }
+    if count % 4 == 1 {
+        return None;
     }
     Some(out)
 }

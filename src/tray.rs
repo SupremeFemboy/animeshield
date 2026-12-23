@@ -194,6 +194,7 @@ mod imp {
         _tray: Option<TrayIcon>,
         toggle_item: Option<MenuItem>,
         conn_item: Option<MenuItem>,
+        last_connected: bool,
     }
 
     impl TrayController {
@@ -271,10 +272,11 @@ mod imp {
                 _tray: tray,
                 toggle_item: Some(toggle_item),
                 conn_item: Some(conn_item),
+                last_connected: connected,
             }
         }
 
-        pub fn update(&self, connected: bool, node_name: &str, gui_open: bool) {
+        pub fn update(&mut self, connected: bool, node_name: &str, gui_open: bool) {
             if let Some(item) = &self.toggle_item {
                 item.set_text(if gui_open {
                     "Скрыть окно"
@@ -295,8 +297,11 @@ mod imp {
                 } else {
                     format!("AnimeShield — Отключено ({node_name})")
                 }));
-                if let Some(icon) = make_tray_icon(connected) {
-                    let _ = tray.set_icon(Some(icon));
+                if connected != self.last_connected {
+                    self.last_connected = connected;
+                    if let Some(icon) = make_tray_icon(connected) {
+                        let _ = tray.set_icon(Some(icon));
+                    }
                 }
             }
         }
@@ -319,7 +324,7 @@ mod imp {
             Self
         }
 
-        pub fn update(&self, _connected: bool, _node_name: &str, _gui_open: bool) {}
+        pub fn update(&mut self, _connected: bool, _node_name: &str, _gui_open: bool) {}
     }
 }
 

@@ -41,10 +41,12 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    let (_scale, init_w, init_h) = match daemon::send_cmd(&daemon::DaemonCmd::GetSnapshot) {
-        Ok(daemon::DaemonResp::Snapshot(snap)) => {
-            (snap.monitor_scale, snap.init_window_w, snap.init_window_h)
-        }
+    let (_scale, init_w, init_h) = match daemon::send_cmd(&daemon::DaemonCmd::GetWindowInit) {
+        Ok(daemon::DaemonResp::WindowInit {
+            monitor_scale,
+            init_window_w,
+            init_window_h,
+        }) => (monitor_scale, init_window_w, init_window_h),
         _ => model::detect_monitor_scale_and_window(),
     };
 

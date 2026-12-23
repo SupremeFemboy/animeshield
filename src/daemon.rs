@@ -57,6 +57,7 @@ fn default_win_h() -> f32 {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DaemonCmd {
+    GetWindowInit,
     GetSnapshot,
     GetSnapshotSince {
         logs_seq: u64,
@@ -76,6 +77,11 @@ pub enum DaemonCmd {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DaemonResp {
     Ok,
+    WindowInit {
+        monitor_scale: f32,
+        init_window_w: f32,
+        init_window_h: f32,
+    },
     Snapshot(DaemonSnapshot),
     Err(String),
 }
@@ -238,7 +244,7 @@ struct DaemonState {
     ping_rx: Option<mpsc::Receiver<(String, u32)>>,
     traffic_rx: Option<mpsc::Receiver<Option<xray::SubscriptionTraffic>>>,
 
-    logs: Vec<LogEntry>,
+    logs: std::collections::VecDeque<LogEntry>,
     logs_seq: u64,
     toast_seq: u64,
     toast_text: Option<String>,
@@ -303,7 +309,7 @@ impl DaemonState {
             probe_rx: None,
             ping_rx: None,
             traffic_rx: None,
-            logs: Vec::new(),
+            logs: std::collections::VecDeque::new(),
             logs_seq: 0,
             toast_seq: 0,
             toast_text: None,
@@ -366,14 +372,13 @@ impl DaemonState {
             msg.push('…');
         }
         let (h, m, s) = local_hms_now();
-        self.logs.push(LogEntry {
+        self.logs.push_back(LogEntry {
             time: format!("{h:02}:{m:02}:{s:02}"),
             level,
             message: msg,
         });
-        if self.logs.len() > 500 {
-            let drain = self.logs.len() - 500;
-            self.logs.drain(0..drain);
+        while self.logs.len() > 500 {
+            self.logs.pop_front();
         }
         self.logs_seq = self.logs_seq.wrapping_add(1);
     }
@@ -730,18 +735,16 @@ impl DaemonState {
     fn sync_tray(&mut self) {
         let gui_open = self.is_gui_alive();
         let connected = self.conn_state == ConnectionState::Connected;
-        let name = self
-            .current_node()
-            .map(|n| n.name.clone())
-            .unwrap_or_default();
+        let name = self.current_node().map(|n| n.name.as_str()).unwrap_or("");
         if gui_open != self.last_gui_open
             || connected != self.last_tray_connected
-            || name != self.last_tray_node
+            || name != self.last_tray_node.as_str()
         {
+            let name_owned = name.to_string();
             self.last_gui_open = gui_open;
             self.last_tray_connected = connected;
-            self.last_tray_node = name.clone();
-            self.tray.update(connected, &name, gui_open);
+            self.last_tray_node = name_owned.clone();
+            self.tray.update(connected, &name_owned, gui_open);
         }
     }
 
@@ -1005,7 +1008,7 @@ impl DaemonState {
             xray_version_label: self.xray_version_label.clone(),
             logs_seq: self.logs_seq,
             logs: if include_logs {
-                Some(self.logs.clone())
+                Some(self.logs.iter().cloned().collect())
             } else {
                 None
             },
@@ -1212,6 +1215,14 @@ fn generate_ipc_token() -> String {
 
 fn handle_daemon_cmd(state: &mut DaemonState, cmd: DaemonCmd) -> (DaemonResp, bool) {
     match cmd {
+        DaemonCmd::GetWindowInit => (
+            DaemonResp::WindowInit {
+                monitor_scale: state.monitor_scale,
+                init_window_w: state.init_window_w,
+                init_window_h: state.init_window_h,
+            },
+            false,
+        ),
         DaemonCmd::GetSnapshot => (DaemonResp::Snapshot(state.snapshot(None, None)), false),
         DaemonCmd::GetSnapshotSince {
             logs_seq,

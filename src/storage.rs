@@ -448,13 +448,13 @@ pub fn save_bg_blur_cache(thumb_w: u32, thumb_h: u32, blur_px: f32, blur_rgba: &
     if blur_rgba.len() != expected || !blur_px.is_finite() || blur_px < 0.0 {
         return;
     }
-    let mut buf = Vec::with_capacity(16 + expected);
-    buf.extend_from_slice(b"ABB1");
-    buf.extend_from_slice(&thumb_w.to_le_bytes());
-    buf.extend_from_slice(&thumb_h.to_le_bytes());
-    buf.extend_from_slice(&blur_px.to_le_bytes());
-    buf.extend_from_slice(blur_rgba);
-    let _ = atomic_write(&bg_blur_cache_path(), &buf, false);
+    let _ = atomic_write_with(&bg_blur_cache_path(), false, |f| {
+        f.write_all(b"ABB1")?;
+        f.write_all(&thumb_w.to_le_bytes())?;
+        f.write_all(&thumb_h.to_le_bytes())?;
+        f.write_all(&blur_px.to_le_bytes())?;
+        f.write_all(blur_rgba)
+    });
 }
 
 pub fn load_bg_blur_cache() -> Option<(u32, u32, f32, Vec<u8>)> {
@@ -471,21 +471,26 @@ pub fn load_bg_blur_cache() -> Option<(u32, u32, f32, Vec<u8>)> {
     if meta.len() < 16 || meta.len() > MAX_BLUR_BYTES {
         return None;
     }
-    let buf = fs::read(&path).ok()?;
-    if buf.len() < 16 || &buf[0..4] != b"ABB1" {
+    use std::io::Read as _;
+    let mut f = fs::File::open(&path).ok()?;
+    let mut hdr = [0u8; 16];
+    f.read_exact(&mut hdr).ok()?;
+    if &hdr[0..4] != b"ABB1" {
         return None;
     }
-    let w = u32::from_le_bytes(buf[4..8].try_into().ok()?);
-    let h = u32::from_le_bytes(buf[8..12].try_into().ok()?);
-    let blur_px = f32::from_le_bytes(buf[12..16].try_into().ok()?);
+    let w = u32::from_le_bytes(hdr[4..8].try_into().ok()?);
+    let h = u32::from_le_bytes(hdr[8..12].try_into().ok()?);
+    let blur_px = f32::from_le_bytes(hdr[12..16].try_into().ok()?);
     if w == 0 || h == 0 || !blur_px.is_finite() || blur_px < 0.0 {
         return None;
     }
     let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-    if buf.len() != 16usize.checked_add(expected)? {
+    if meta.len() != 16u64.checked_add(expected as u64)? {
         return None;
     }
-    Some((w, h, blur_px, buf[16..].to_vec()))
+    let mut rgba = vec![0u8; expected];
+    f.read_exact(&mut rgba).ok()?;
+    Some((w, h, blur_px, rgba))
 }
 
 fn custom_nodes_path() -> PathBuf {

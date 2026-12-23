@@ -593,8 +593,8 @@ impl AnimeShieldApp {
             }));
         }
         if self.has_long_visible_node() {
-            // 16ms (~60 FPS) for butter-smooth horizontal marquee scrolling
-            subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::MarqueeTick));
+            // 33ms (~30 FPS) for smooth horizontal marquee scrolling with lower CPU/GPU wakeups
+            subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::MarqueeTick));
         }
         if self.sidebar_anim_at.is_some() {
             subs.push(
@@ -916,9 +916,9 @@ impl AnimeShieldApp {
         }
     }
 
-    fn mask_sensitive(&self, text: &str) -> String {
+    fn mask_sensitive<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         if !self.hide_ips {
-            return text.to_string();
+            return std::borrow::Cow::Borrowed(text);
         }
         let ip_joke = self.current_ip_joke();
         let sni_joke = self.current_sni_joke();
@@ -934,12 +934,16 @@ impl AnimeShieldApp {
                 out = out.replace(sni, sni_joke);
             }
         }
-        out
+        std::borrow::Cow::Owned(out)
     }
 
     fn format_logs_display(&self) -> String {
         let raw = format_logs_text(&self.logs);
-        self.mask_sensitive(&raw)
+        if self.hide_ips {
+            self.mask_sensitive(&raw).into_owned()
+        } else {
+            raw
+        }
     }
 
     fn scroll_logs_to_end(&mut self) {
@@ -2003,7 +2007,7 @@ impl AnimeShieldApp {
             Message::OpenJsonModal => {
                 self.modal_mode = ModalMode::Json;
                 self.modal_title = "Предпросмотр config.json".into();
-                let preview = self.mask_sensitive(&self.build_live_config_json());
+                let preview = self.mask_sensitive(&self.build_live_config_json()).into_owned();
                 self.modal_content = text_editor::Content::with_text(&preview);
                 self.modal_open = true;
             }
