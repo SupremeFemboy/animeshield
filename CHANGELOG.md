@@ -9,6 +9,7 @@ All notable changes to AnimeShield are documented in this file.
 - Updated Xray-core version references in `README.md` and `README.ru.md`.
 
 ### Fixed
+- **Xray 26.12.22 flat outbound schema (`xray.rs`):** Migrated `vless`, `vmess`, `trojan`, and `shadowsocks` outbound configs from removed `settings.vnext` / `settings.servers` to flat `settings` (`address`, `port`, ... directly in `settings`). Updated JSON outbound importer to accept both flat and legacy formats.
 - **Keyring safety (`crypto.rs`):** Generate a new master key only on `keyring::Error::NoEntry`; never overwrite an existing locked/unavailable keyring key, and cache the key in `OnceLock`.
 - **Privileged TUN hardening (`xray.rs`):** Refuse `pkexec` TUN execution for arbitrary non-embedded binaries, verify embedded `xray` SHA-256 via `sha256sum` before installing to `/usr/local/lib/animeshield/`, loop `os.fdopen` reads in the Python validator, and validate `log.loglevel` in the `jq` fallback.
 - **Settings/runtime split (`storage.rs`, `daemon.rs`):** Moved daemon-owned fields (`was_connected`, `tun_authorized`, `sub_*_gb`) into `runtime.cfg` so concurrent GUI and daemon writes no longer clobber each other.

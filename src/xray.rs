@@ -1774,46 +1774,33 @@ fn build_proxy_outbound(
 
     let settings = match n.protocol {
         OutboundProtocol::Vless => {
-            let mut user = json!({
+            let mut st = json!({
+                "address": n.host,
+                "port": n.port,
                 "id": if n.credential.is_empty() { "00000000-0000-0000-0000-000000000000" } else { &n.credential },
                 "encryption": "none"
             });
             if !n.flow.is_empty() {
-                user["flow"] = json!(n.flow);
+                st["flow"] = json!(n.flow);
             }
-            json!({
-                "vnext": [{
-                    "address": n.host,
-                    "port": n.port,
-                    "users": [user]
-                }]
-            })
+            st
         }
         OutboundProtocol::Vmess => json!({
-            "vnext": [{
-                "address": n.host,
-                "port": n.port,
-                "users": [{
-                    "id": if n.credential.is_empty() { "00000000-0000-0000-0000-000000000000" } else { &n.credential },
-                    "alterId": 0,
-                    "security": "auto"
-                }]
-            }]
+            "address": n.host,
+            "port": n.port,
+            "id": if n.credential.is_empty() { "00000000-0000-0000-0000-000000000000" } else { &n.credential },
+            "security": "auto"
         }),
         OutboundProtocol::Trojan => json!({
-            "servers": [{
-                "address": n.host,
-                "port": n.port,
-                "password": n.credential
-            }]
+            "address": n.host,
+            "port": n.port,
+            "password": n.credential
         }),
         OutboundProtocol::Shadowsocks => json!({
-            "servers": [{
-                "address": n.host,
-                "port": n.port,
-                "method": if n.ss_method.is_empty() { "aes-256-gcm" } else { &n.ss_method },
-                "password": n.credential
-            }]
+            "address": n.host,
+            "port": n.port,
+            "method": if n.ss_method.is_empty() { "aes-256-gcm" } else { &n.ss_method },
+            "password": n.credential
         }),
         OutboundProtocol::Hysteria => unreachable!(),
     };
@@ -3099,12 +3086,21 @@ fn node_from_xray_outbound(ob: &Value, group_name: &str, id: String) -> Option<N
 
     let (protocol, host, port, credential, flow, ss_method) = match proto_str {
         "vless" | "vmess" => {
-            let vnext = ob.get("settings")?.get("vnext")?.as_array()?.first()?;
-            let host = vnext.get("address")?.as_str()?.to_string();
-            let port = u16::try_from(vnext.get("port")?.as_u64()?).ok().filter(|&p| p > 0)?;
-            let user = vnext.get("users")?.as_array()?.first()?;
-            let cred = user.get("id")?.as_str()?.to_string();
-            let flow = user.get("flow").and_then(Value::as_str).unwrap_or("").to_string();
+            let st = ob.get("settings")?;
+            let (host, port, cred, flow) = if let Some(vnext) = st.get("vnext").and_then(Value::as_array).and_then(|a| a.first()) {
+                let host = vnext.get("address")?.as_str()?.to_string();
+                let port = u16::try_from(vnext.get("port")?.as_u64()?).ok().filter(|&p| p > 0)?;
+                let user = vnext.get("users")?.as_array()?.first()?;
+                let cred = user.get("id")?.as_str()?.to_string();
+                let flow = user.get("flow").and_then(Value::as_str).unwrap_or("").to_string();
+                (host, port, cred, flow)
+            } else {
+                let host = st.get("address")?.as_str()?.to_string();
+                let port = u16::try_from(st.get("port")?.as_u64()?).ok().filter(|&p| p > 0)?;
+                let cred = st.get("id")?.as_str()?.to_string();
+                let flow = st.get("flow").and_then(Value::as_str).unwrap_or("").to_string();
+                (host, port, cred, flow)
+            };
             let p = if proto_str == "vless" {
                 OutboundProtocol::Vless
             } else {
@@ -3113,14 +3109,16 @@ fn node_from_xray_outbound(ob: &Value, group_name: &str, id: String) -> Option<N
             (p, host, port, cred, flow, String::new())
         }
         "trojan" => {
-            let srv = ob.get("settings")?.get("servers")?.as_array()?.first()?;
+            let st = ob.get("settings")?;
+            let srv = st.get("servers").and_then(Value::as_array).and_then(|a| a.first()).unwrap_or(st);
             let host = srv.get("address")?.as_str()?.to_string();
             let port = u16::try_from(srv.get("port")?.as_u64()?).ok().filter(|&p| p > 0)?;
             let cred = srv.get("password")?.as_str()?.to_string();
             (OutboundProtocol::Trojan, host, port, cred, String::new(), String::new())
         }
         "shadowsocks" => {
-            let srv = ob.get("settings")?.get("servers")?.as_array()?.first()?;
+            let st = ob.get("settings")?;
+            let srv = st.get("servers").and_then(Value::as_array).and_then(|a| a.first()).unwrap_or(st);
             let host = srv.get("address")?.as_str()?.to_string();
             let port = u16::try_from(srv.get("port")?.as_u64()?).ok().filter(|&p| p > 0)?;
             let cred = srv.get("password")?.as_str()?.to_string();
