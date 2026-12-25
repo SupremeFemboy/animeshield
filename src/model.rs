@@ -467,6 +467,39 @@ impl RouteRule {
         self.protocols = protos.join(", ");
         self.inbound_tag = inbounds.join(", ");
     }
+
+    /// Moves any non-IP/non-geoip tokens from `ips` into `domains` (even if the rule is disabled).
+    /// Returns `true` if any token was moved.
+    pub fn normalize_ip_domain_fields(&mut self) -> bool {
+        if self.ips.trim().is_empty() {
+            return false;
+        }
+        let mut valid_ips = Vec::new();
+        let mut moved_domains = Vec::new();
+        for tok in crate::xray::split_rule_tokens(&self.ips) {
+            let lower = tok.to_ascii_lowercase();
+            if lower.starts_with("geoip:")
+                || lower.starts_with("ext:")
+                || crate::xray::is_ip_or_cidr(tok)
+            {
+                valid_ips.push(tok.to_string());
+            } else {
+                moved_domains.push(tok.to_string());
+            }
+        }
+        if moved_domains.is_empty() {
+            return false;
+        }
+        self.ips = valid_ips.join(", ");
+        let cur = self.domains.trim();
+        let extra = moved_domains.join(", ");
+        self.domains = if cur.is_empty() {
+            extra
+        } else {
+            format!("{cur}, {extra}")
+        };
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

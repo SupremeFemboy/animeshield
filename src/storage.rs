@@ -522,8 +522,20 @@ fn backup_corrupt_file(path: &Path) {
 pub fn load_route_rules() -> Option<Vec<RouteRule>> {
     let path = route_rules_path();
     let raw = fs::read_to_string(&path).ok()?;
-    match serde_json::from_str(&raw) {
-        Ok(rules) => Some(rules),
+    match serde_json::from_str::<Vec<RouteRule>>(&raw) {
+        Ok(mut rules) => {
+            let mut migrated = false;
+            for r in &mut rules {
+                if r.normalize_ip_domain_fields() {
+                    r.match_expr = r.display_summary();
+                    migrated = true;
+                }
+            }
+            if migrated {
+                save_route_rules(&rules);
+            }
+            Some(rules)
+        }
         Err(e) => {
             eprintln!("animeshield: failed to parse {}: {e}", path.display());
             backup_corrupt_file(&path);

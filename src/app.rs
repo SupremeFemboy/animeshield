@@ -1444,34 +1444,11 @@ impl AnimeShieldApp {
                     return Task::none();
                 }
                 let mut saved = self.rule_draft.clone();
-                let mut valid_ips = Vec::new();
-                let mut moved_domains = Vec::new();
-                for tok in xray::split_rule_tokens(&saved.ips) {
-                    let lower = tok.to_ascii_lowercase();
-                    if lower.starts_with("geoip:")
-                        || lower.starts_with("ext:")
-                        || xray::is_ip_or_cidr(tok)
-                    {
-                        valid_ips.push(tok.to_string());
-                    } else {
-                        moved_domains.push(tok.to_string());
-                    }
-                }
-                if !moved_domains.is_empty() {
-                    saved.ips = valid_ips.join(", ");
-                    let cur = saved.domains.trim();
-                    let extra = moved_domains.join(", ");
-                    saved.domains = if cur.is_empty() {
-                        extra
-                    } else {
-                        format!("{cur}, {extra}")
-                    };
-                }
+                let moved_note = saved.normalize_ip_domain_fields();
                 saved.match_expr = saved.display_summary();
                 if saved.title.trim().is_empty() {
                     saved.title = saved.match_expr.clone();
                 }
-                let moved_note = !moved_domains.is_empty();
                 match self.rule_edit_idx {
                     Some(i) if i < self.rules.len() => {
                         self.rules[i] = saved;
