@@ -323,7 +323,44 @@ pub struct XrayProcess {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const TUN_LIB_DIR: &str = "/usr/local/lib/animeshield";
 #[cfg_attr(not(unix), allow(dead_code))]
-pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v5";
+pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v6";
+
+#[cfg(unix)]
+fn current_username() -> String {
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if !pw.is_null() && !(*pw).pw_name.is_null() {
+            let cstr = std::ffi::CStr::from_ptr((*pw).pw_name);
+            if let Ok(s) = cstr.to_str()
+                && !s.is_empty()
+            {
+                return s.to_string();
+            }
+        }
+    }
+    std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn is_valid_username(user_name: &str) -> bool {
+    !user_name.is_empty()
+        && !user_name.starts_with('-')
+        && user_name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '@'))
+}
+
+#[cfg(unix)]
+fn is_root_owned_safe_file(path: &Path) -> Option<fs::Metadata> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.uid() != 0 || (meta.mode() & 0o022) != 0 {
+        return None;
+    }
+    Some(meta)
+}
 
 #[cfg(target_os = "windows")]
 fn is_windows_admin() -> bool {
@@ -341,21 +378,50 @@ fn is_windows_admin() -> bool {
 pub fn is_tun_helper_ready(bin_path: &Path, _tun_authorized: bool) -> bool {
     #[cfg(unix)]
     {
-        let expected_bin = storage::app_data_dir().join("xray");
+        let data_dir = storage::app_data_dir();
+        let expected_bin = data_dir.join("xray");
         let root_xray = Path::new(TUN_LIB_DIR).join("xray");
         let helper_path = Path::new(TUN_HELPER_PATH);
-        if bin_path != expected_bin || !is_executable_file(helper_path) || !is_executable_file(&root_xray) {
+        let rule_path = Path::new(POLKIT_RULE_PATH);
+        if bin_path != expected_bin
+            || !is_executable_file(helper_path)
+            || !is_executable_file(&root_xray)
+        {
             return false;
         }
-        let marker_ok = fs::read_to_string(helper_path)
-            .is_ok_and(|content| content.contains(TUN_HELPER_MARKER));
-        if !marker_ok {
+        // Require root ownership and non-group/world-writable permissions on helper, xray, and polkit rule
+        let Some(_helper_meta) = is_root_owned_safe_file(helper_path) else {
+            return false;
+        };
+        let Some(meta) = is_root_owned_safe_file(&root_xray) else {
+            return false;
+        };
+        let Some(_rule_meta) = is_root_owned_safe_file(rule_path) else {
+            return false;
+        };
+        let data_dir_str = data_dir.to_string_lossy();
+        let data_dir_sh = data_dir_str.replace('\'', "'\\''");
+        let expected_data_dir_line = format!("DATA_DIR='{data_dir_sh}'");
+        let helper_ok = fs::read_to_string(helper_path).is_ok_and(|content| {
+            content.lines().any(|l| l == TUN_HELPER_MARKER)
+                && content.lines().any(|l| l == expected_data_dir_line)
+        });
+        if !helper_ok {
+            return false;
+        }
+        let user_name = current_username();
+        if !is_valid_username(&user_name) {
+            return false;
+        }
+        let expected_user_clause = format!("subject.user == \"{user_name}\"");
+        let expected_prog_clause = format!("action.lookup(\"program\") == \"{TUN_HELPER_PATH}\"");
+        let rule_ok = fs::read_to_string(rule_path).is_ok_and(|content| {
+            content.contains(&expected_prog_clause) && content.contains(&expected_user_clause)
+        });
+        if !rule_ok {
             return false;
         }
         // Verify root-installed xray matches embedded SHA-256 (cached by len + mtime)
-        let Ok(meta) = fs::metadata(&root_xray) else {
-            return false;
-        };
         if meta.len() != EMBEDDED_XRAY_LEN {
             return false;
         }
@@ -424,13 +490,8 @@ impl XrayProcess {
             } else {
                 let data_dir = storage::app_data_dir();
                 let expected_bin = data_dir.join("xray");
-                let user_name = std::env::var("USER")
-                    .or_else(|_| std::env::var("LOGNAME"))
-                    .unwrap_or_default();
-                let valid_user = !user_name.is_empty()
-                    && user_name
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
+                let user_name = current_username();
+                let valid_user = is_valid_username(&user_name);
 
                 if bin_path == expected_bin && valid_user {
                     let data_dir_str = data_dir.to_string_lossy().into_owned();
@@ -439,10 +500,12 @@ impl XrayProcess {
                     }
                     let data_dir_sh = data_dir_str.replace('\'', "'\\''");
                     used_helper_install = true;
-                    let expected_sha256: String = EMBEDDED_XRAY_SHA256
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect();
+                    let fmt_hex = |h: &[u8; 32]| -> String {
+                        h.iter().map(|b| format!("{b:02x}")).collect()
+                    };
+                    let expected_sha256 = fmt_hex(&EMBEDDED_XRAY_SHA256);
+                    let expected_geoip_sha = fmt_hex(&EMBEDDED_GEOIP_SHA256);
+                    let expected_geosite_sha = fmt_hex(&EMBEDDED_GEOSITE_SHA256);
                     let install_and_run = r#"
 set -eu
 DATA_DIR="$1"
@@ -452,6 +515,21 @@ HELPER_PATH="$4"
 RULE_PATH="$5"
 LIB_DIR="$6"
 EXPECTED_SHA="$7"
+EXPECTED_GEOIP_SHA="$8"
+EXPECTED_GEOSITE_SHA="$9"
+
+# Derive invoking username from PKEXEC_UID when available to avoid env spoofing
+if [ -n "${PKEXEC_UID:-}" ]; then
+    REAL_USER=$(id -un "$PKEXEC_UID" 2>/dev/null || true)
+    if [ -n "$REAL_USER" ]; then
+        USERNAME="$REAL_USER"
+    fi
+fi
+
+if ! command -v sha256sum >/dev/null 2>&1; then
+    echo "animeshield-tun: sha256sum is required for secure core verification" >&2
+    exit 1
+fi
 
 if [ -L "$DATA_DIR/xray" ] || [ ! -f "$DATA_DIR/xray" ]; then
     echo "animeshield-tun: xray missing or is a symlink" >&2
@@ -461,31 +539,46 @@ fi
 mkdir -p "$LIB_DIR" /usr/local/bin /etc/polkit-1/rules.d
 chmod 0755 "$LIB_DIR"
 
-cp -f -- "$DATA_DIR/xray" "$LIB_DIR/xray.tmp"
+cp -Pf -- "$DATA_DIR/xray" "$LIB_DIR/xray.tmp"
+if [ -L "$LIB_DIR/xray.tmp" ] || [ ! -f "$LIB_DIR/xray.tmp" ]; then
+    rm -f "$LIB_DIR/xray.tmp"
+    echo "animeshield-tun: xray copy rejected (symlink or non-regular file)" >&2
+    exit 1
+fi
 chown root:root "$LIB_DIR/xray.tmp"
 chmod 0755 "$LIB_DIR/xray.tmp"
-if command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL_SHA=$(sha256sum "$LIB_DIR/xray.tmp" | awk '{print $1}')
-    if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-        rm -f "$LIB_DIR/xray.tmp"
-        echo "animeshield-tun: xray SHA-256 verification failed" >&2
-        exit 1
-    fi
+ACTUAL_SHA=$(sha256sum "$LIB_DIR/xray.tmp" | awk '{print $1}')
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    rm -f "$LIB_DIR/xray.tmp"
+    echo "animeshield-tun: xray SHA-256 verification failed" >&2
+    exit 1
 fi
 mv -f -- "$LIB_DIR/xray.tmp" "$LIB_DIR/xray"
 
-if [ ! -L "$DATA_DIR/geoip.dat" ] && [ -f "$DATA_DIR/geoip.dat" ]; then
-    cp -f -- "$DATA_DIR/geoip.dat" "$LIB_DIR/geoip.dat.tmp"
-    chown root:root "$LIB_DIR/geoip.dat.tmp"
-    chmod 0644 "$LIB_DIR/geoip.dat.tmp"
-    mv -f -- "$LIB_DIR/geoip.dat.tmp" "$LIB_DIR/geoip.dat"
-fi
-if [ ! -L "$DATA_DIR/geosite.dat" ] && [ -f "$DATA_DIR/geosite.dat" ]; then
-    cp -f -- "$DATA_DIR/geosite.dat" "$LIB_DIR/geosite.dat.tmp"
-    chown root:root "$LIB_DIR/geosite.dat.tmp"
-    chmod 0644 "$LIB_DIR/geosite.dat.tmp"
-    mv -f -- "$LIB_DIR/geosite.dat.tmp" "$LIB_DIR/geosite.dat"
-fi
+install_geo() {
+    SRC="$1"
+    DST="$2"
+    EXP="$3"
+    if [ ! -L "$SRC" ] && [ -f "$SRC" ]; then
+        cp -Pf -- "$SRC" "$DST.tmp"
+        if [ -L "$DST.tmp" ] || [ ! -f "$DST.tmp" ]; then
+            rm -f "$DST.tmp"
+            echo "animeshield-tun: geo asset copy rejected" >&2
+            exit 1
+        fi
+        chown root:root "$DST.tmp"
+        chmod 0644 "$DST.tmp"
+        GEO_SHA=$(sha256sum "$DST.tmp" | awk '{print $1}')
+        if [ "$GEO_SHA" != "$EXP" ]; then
+            rm -f "$DST.tmp"
+            echo "animeshield-tun: geo asset SHA-256 verification failed" >&2
+            exit 1
+        fi
+        mv -f -- "$DST.tmp" "$DST"
+    fi
+}
+install_geo "$DATA_DIR/geoip.dat" "$LIB_DIR/geoip.dat" "$EXPECTED_GEOIP_SHA"
+install_geo "$DATA_DIR/geosite.dat" "$LIB_DIR/geosite.dat" "$EXPECTED_GEOSITE_SHA"
 
 HELPER_TMP=$(mktemp /usr/local/bin/.animeshield-tun.XXXXXX)
 RULE_TMP=$(mktemp /etc/polkit-1/rules.d/.animeshield-rule.XXXXXX)
@@ -496,7 +589,7 @@ trap cleanup_install EXIT
 
 cat > "$HELPER_TMP" <<'HDR'
 #!/bin/sh
-# animeshield-tun-helper-v5
+# animeshield-tun-helper-v6
 set -eu
 umask 077
 HDR
@@ -513,7 +606,7 @@ trap cleanup EXIT INT TERM HUP
 
 if command -v python3 >/dev/null 2>&1; then
     python3 - "$SRC_CFG" "$TMP_CFG" <<'PYEOF'
-import json, os, stat, sys
+import json, os, re, stat, sys
 src, dst = sys.argv[1], sys.argv[2]
 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
 fd = os.open(src, flags)
@@ -546,16 +639,27 @@ if isinstance(log, dict):
     if lvl not in ("debug", "info", "warning", "error", "none"):
         log["loglevel"] = "warning"
 allowed_in = {"tun", "socks", "http"}
+tun_name_re = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 for ib in cfg.get("inbounds", []):
     if not isinstance(ib, dict) or ib.get("protocol") not in allowed_in:
         sys.exit("disallowed inbound protocol")
     port = ib.get("port")
     if port is not None and (isinstance(port, bool) or not isinstance(port, int) or port < 1024 or port > 65535):
         sys.exit("inbound port must be in 1024..=65535")
+    if ib.get("protocol") == "tun":
+        st_in = ib.get("settings")
+        if isinstance(st_in, dict):
+            tname = st_in.get("name")
+            if tname is not None and (not isinstance(tname, str) or not tun_name_re.match(tname)):
+                sys.exit("invalid TUN interface name")
 allowed_out = {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "freedom", "blackhole", "dns"}
 for ob in cfg.get("outbounds", []):
     if not isinstance(ob, dict) or ob.get("protocol") not in allowed_out:
         sys.exit("disallowed outbound protocol")
+    if ob.get("protocol") == "freedom":
+        st_out = ob.get("settings")
+        if isinstance(st_out, dict) and st_out.get("redirect"):
+            sys.exit("freedom redirect is disallowed")
 out_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 try:
     os.write(out_fd, json.dumps(cfg).encode("utf-8"))
@@ -567,19 +671,19 @@ elif command -v jq >/dev/null 2>&1; then
         echo "animeshield-tun: config.json missing or is a symlink" >&2
         exit 1
     fi
-    CFG_SIZE=$(wc -c < "$SRC_CFG" | tr -d ' ')
+    head -c 2097153 < "$SRC_CFG" > "$TMP_CFG"
+    chmod 0600 "$TMP_CFG"
+    CFG_SIZE=$(wc -c < "$TMP_CFG" | tr -d ' ')
     if [ -z "$CFG_SIZE" ] || [ "$CFG_SIZE" -le 0 ] || [ "$CFG_SIZE" -gt 2097152 ]; then
         echo "animeshield-tun: config.json size out of allowed bounds" >&2
         exit 1
     fi
-    cp -- "$SRC_CFG" "$TMP_CFG"
-    chmod 0600 "$TMP_CFG"
     SAN=$(jq -e '
         type == "object"
         and ((keys - ["log","inbounds","outbounds","routing","dns","fakedns"]) | length == 0)
         and (if .log then (.log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)) else . end)
-        and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535))))
-        and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns")))
+        and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535)) and ((.protocol != "tun") or ((.settings.name // null) == null) or ((.settings.name | type == "string") and (.settings.name | test("^[A-Za-z0-9_.-]{1,15}$"))))))
+        and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns") and ((.protocol != "freedom") or ((.settings.redirect // null) == null))))
         and .
     ' "$TMP_CFG") || { echo "animeshield-tun: config validation failed" >&2; exit 1; }
     printf '%s\n' "$SAN" > "$TMP_CFG"
@@ -591,7 +695,14 @@ fi
 exec 3<&0
 XRAY_LOCATION_ASSET="$LIB_DIR" GOMEMLIMIT=48MiB GOGC=50 "$LIB_DIR/xray" run -format json -c "$TMP_CFG" &
 XPID=$!
-( read _line <&3 >/dev/null 2>&1 || true; kill -TERM "$XPID" 2>/dev/null; sleep 0.6; kill -KILL "$XPID" 2>/dev/null ) >/dev/null 2>&1 &
+(
+    read _line <&3 >/dev/null 2>&1 || true
+    kill -TERM "$XPID" 2>/dev/null || true
+    sleep 0.6
+    if kill -0 "$XPID" 2>/dev/null; then
+        kill -KILL "$XPID" 2>/dev/null || true
+    fi
+) >/dev/null 2>&1 &
 WPID=$!
 wait "$XPID"
 RC=$?
@@ -634,6 +745,8 @@ exit 1
                         .arg(POLKIT_RULE_PATH)
                         .arg(TUN_LIB_DIR)
                         .arg(expected_sha256)
+                        .arg(expected_geoip_sha)
+                        .arg(expected_geosite_sha)
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped());
@@ -798,14 +911,19 @@ exit 1
         }
 
         if self.is_pkexec {
-            for _ in 0..48 {
+            // pkexec is setuid-root, so unprivileged kill() fails with EPERM.
+            // Rely on the dropped stdin_pipe (EOF) to let the root wrapper terminate xray cleanly.
+            for _ in 0..60 {
                 if let Ok(Some(_)) = self.child.try_wait() {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
-            let _ = self.child.kill();
-            let _ = self.child.try_wait();
+            #[cfg(unix)]
+            if unsafe { libc::geteuid() == 0 } {
+                let _ = self.child.kill();
+                let _ = self.child.try_wait();
+            }
             return;
         }
 

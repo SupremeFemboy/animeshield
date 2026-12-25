@@ -224,6 +224,8 @@ struct DaemonState {
     reconnect_at: Option<Instant>,
     reconnect_attempts: u32,
     saw_tun_perm_err: bool,
+    saw_pkexec_no_agent: bool,
+    saw_fatal_helper_err: bool,
     manual_stop: bool,
     session_secs: u64,
     used_gb: Option<f32>,
@@ -292,6 +294,8 @@ impl DaemonState {
             reconnect_at: None,
             reconnect_attempts: 0,
             saw_tun_perm_err: false,
+            saw_pkexec_no_agent: false,
+            saw_fatal_helper_err: false,
             manual_stop: false,
             session_secs: 0,
             used_gb: used,
@@ -475,6 +479,8 @@ impl DaemonState {
     fn start_xray(&mut self) {
         self.reconnect_at = None;
         self.saw_tun_perm_err = false;
+        self.saw_pkexec_no_agent = false;
+        self.saw_fatal_helper_err = false;
         self.manual_stop = false;
 
         if self.xray_bin.is_none()
@@ -552,7 +558,11 @@ impl DaemonState {
 
         let n = current;
         let use_pkexec = self.saved.tunnel_mode == TunnelMode::Tun;
-        let helper_ready = use_pkexec && xray::is_tun_helper_ready(&bin_path, self.saved.tun_authorized);
+        #[cfg(unix)]
+        let need_helper = use_pkexec && unsafe { libc::geteuid() != 0 };
+        #[cfg(not(unix))]
+        let need_helper = use_pkexec;
+        let helper_ready = need_helper && xray::is_tun_helper_ready(&bin_path, self.saved.tun_authorized);
         if helper_ready && !self.saved.tun_authorized {
             self.saved.tun_authorized = true;
             storage::save_runtime_state(&self.saved);
@@ -870,12 +880,27 @@ impl DaemonState {
             {
                 self.saw_tun_perm_err = true;
             }
+            if contains_ascii_icase(&line, b"no authentication agent") {
+                self.saw_pkexec_no_agent = true;
+            }
+            if contains_ascii_icase(&line, b"animeshield-tun:")
+                || contains_ascii_icase(&line, b"read-only file system")
+                || contains_ascii_icase(&line, b"sha-256 verification failed")
+            {
+                self.saw_fatal_helper_err = true;
+            }
             self.push_log(lvl, line);
         }
 
         let was_pkexec = self.xray_proc.as_ref().is_some_and(|p| p.is_pkexec);
+        let was_helper_install = self
+            .xray_proc
+            .as_ref()
+            .is_some_and(|p| p.used_helper_install);
         let was_manual = self.manual_stop;
         let saw_tun_perm_err = self.saw_tun_perm_err;
+        let saw_pkexec_no_agent = self.saw_pkexec_no_agent;
+        let saw_fatal_helper_err = self.saw_fatal_helper_err;
         let exited_code = self.xray_proc.as_mut().and_then(XrayProcess::try_wait);
         if let Some(code) = exited_code {
             let was_tun = self.saved.tunnel_mode == TunnelMode::Tun;
@@ -885,15 +910,42 @@ impl DaemonState {
                 None => "xray process terminated".into(),
             };
             self.push_log(LogLevel::Warn, msg);
-            if was_pkexec && matches!(code, Some(126 | 127)) {
+            if was_pkexec && code == Some(126) {
                 self.reconnect_attempts = 0;
                 if self.saved.tun_authorized || self.saved.was_connected {
                     self.saved.tun_authorized = false;
                     self.saved.was_connected = false;
                     storage::save_runtime_state(&self.saved);
                 }
-                self.push_log(LogLevel::Warn, "pkexec authorization dismissed or failed");
+                self.push_log(LogLevel::Warn, "pkexec authorization dismissed by user");
                 self.notify("Авторизация pkexec отменена");
+            } else if was_pkexec && code == Some(127) {
+                self.reconnect_attempts = 0;
+                if self.saved.was_connected {
+                    self.saved.was_connected = false;
+                    storage::save_runtime_state(&self.saved);
+                }
+                if saw_pkexec_no_agent {
+                    self.push_log(
+                        LogLevel::Warn,
+                        "polkit authentication agent not found; start polkit-kde-agent, hyprpolkitagent, or lxpolkit",
+                    );
+                    self.notify("Не найден polkit-агент для pkexec");
+                } else {
+                    self.push_log(LogLevel::Warn, "pkexec failed to execute TUN helper (exit 127)");
+                    self.notify("Ошибка запуска TUN-хелпера (pkexec 127)");
+                }
+            } else if was_pkexec && (saw_fatal_helper_err || (was_helper_install && code != Some(0))) {
+                self.reconnect_attempts = 0;
+                if self.saved.was_connected {
+                    self.saved.was_connected = false;
+                    storage::save_runtime_state(&self.saved);
+                }
+                self.push_log(
+                    LogLevel::Warn,
+                    "TUN helper setup/validation failed; skipping auto-reconnect to avoid repeated pkexec prompts",
+                );
+                self.notify("Ошибка установки/проверки TUN-хелпера");
             } else if was_tun && saw_tun_perm_err {
                 self.reconnect_attempts = 0;
                 if self.saved.was_connected {

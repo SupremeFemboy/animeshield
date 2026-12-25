@@ -2,6 +2,24 @@
 
 All notable changes to AnimeShield are documented in this file.
 
+## [1.0.4] - 2026-12-25
+
+### Security & Hardening (`pkexec` / `polkit` helper `v6`)
+- **Complete `is_tun_helper_ready` verification (`xray.rs`):** Now checks that `/usr/local/bin/animeshield-xray-tun`, `/usr/local/lib/animeshield/xray`, and `/etc/polkit-1/rules.d/49-animeshield-xray.rules` all exist as regular `root`-owned non-group/world-writable files, matches `# animeshield-tun-helper-v6` as an exact line, verifies baked-in `DATA_DIR` matches the current `$XDG_CONFIG_HOME/animeshield`, and verifies the polkit rule matches the invoking user and helper path.
+- **Spoof-resistant username & domain account support (`xray.rs`):** Resolve invoking username via `getpwuid(getuid())` (falling back to `$USER`/`$LOGNAME`), derive/override `USERNAME` from `$PKEXEC_UID` inside the root installer, and allow `@` in usernames (e.g., AD/SSSD/LDAP accounts).
+- **Mandatory SHA-256 & symlink protection (`xray.rs`):** Require `sha256sum` during helper installation (fail closed if missing), copy with `cp -Pf` and verify SHA-256 on the root-owned `.tmp` copies of `xray`, `geoip.dat`, and `geosite.dat` before atomic `mv`, and bound `jq` fallback reads via `head -c 2097153 < "$SRC_CFG"`.
+- **Stricter config validation (`xray.rs`):** Validate `tun` inbound `settings.name` against `^[A-Za-z0-9_.-]{1,15}$` and disallow `freedom` outbound `settings.redirect` in both Python and `jq` validators.
+- **Safe PID termination (`xray.rs`):** Guard `kill -KILL "$XPID"` with `kill -0 "$XPID"` in the root wrapper to avoid PID-reuse races, wait up to `1.5s` for clean EOF shutdown on `pkexec`, and avoid pointless unprivileged `kill()` (`EPERM`) on setuid `pkexec`.
+
+### Fixed
+- **Stop repeated `pkexec` password prompts (`daemon.rs`):** Do not auto-reconnect on helper install/validation failures (`animeshield-tun:`, read-only `/usr`, SHA-256 failure, missing `python3`/`jq`) and clear `was_connected`.
+- **Accurate `pkexec` exit code handling (`daemon.rs`):** Separate exit `126` (user dismissed auth) from `127` (hint to install/start a polkit auth agent on minimal WMs like Hyprland/Sway/i3 when `no authentication agent` is reported, without wiping `tun_authorized`).
+- **Skip `is_tun_helper_ready` as `root` (`daemon.rs`):** Avoid calling helper readiness checks or mutating `tun_authorized` when already running with `geteuid() == 0`.
+- **Routing rule IP/domain auto-migration (`xray.rs`, `model.rs`, `storage.rs`, `app.rs`):** Auto-move misplaced domains/hostnames from the `ips` field into `domains` during Xray config generation, on rule save in the modal, and on loading `routing.json` (including disabled rules), persisting the cleaned file automatically.
+
+### Docs
+- Removed local absolute path from `AGENTS.md`, updated `git clone` URLs to `SupremeFemboy/animeshield`, and removed obsolete routing preset documentation from `README.md`, `README.ru.md`, and `AGENTS.md`.
+
 ## [1.0.3] - 2026-12-24
 
 ### Fixed
