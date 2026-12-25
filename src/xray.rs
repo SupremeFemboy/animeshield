@@ -1121,16 +1121,16 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                 if tok.contains("category-ads-all") && !params.opt_adblock {
                     continue;
                 }
-                if tok.starts_with("geosite:") {
+                if let Some(rest) = strip_prefix_icase(tok, "geosite:") {
                     if params.has_geosite {
-                        domains.push(tok.to_string());
+                        domains.push(format!("geosite:{}", rest.trim()));
                     }
                 } else {
                     domains.push(normalize_domain_token(tok));
                 }
             }
             for tok in split_rule_tokens(&r.ips) {
-                if tok == "geoip:private" && !params.has_geoip {
+                if tok.eq_ignore_ascii_case("geoip:private") && !params.has_geoip {
                     ips.extend([
                         "10.0.0.0/8".to_string(),
                         "172.16.0.0/12".to_string(),
@@ -1139,12 +1139,15 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                         "::1/128".to_string(),
                         "fc00::/7".to_string(),
                     ]);
-                } else if tok.starts_with("geoip:") {
+                } else if let Some(rest) = strip_prefix_icase(tok, "geoip:") {
                     if params.has_geoip {
-                        ips.push(tok.to_string());
+                        ips.push(format!("geoip:{}", rest.trim()));
                     }
-                } else {
+                } else if tok.starts_with("ext:") || is_ip_or_cidr(tok) {
                     ips.push(tok.to_string());
+                } else {
+                    // Misplaced domain/hostname in IP field: route as domain instead of crashing Xray
+                    domains.push(normalize_domain_token(tok));
                 }
             }
             for tok in split_rule_tokens(&r.processes) {
