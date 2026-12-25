@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in the **AnimeShield** repository (`/home/supfem/RustBlyat/animeshield`).
+Guidance for AI coding agents working in the **AnimeShield** repository (`.` / repository root).
 
 ## Project Overview
 
@@ -88,11 +88,11 @@ cargo build --release
 
 - All runtime config and state live under `$XDG_CONFIG_HOME/animeshield` (`~/.config/animeshield`): `settings.cfg`, `nodes.json`, `routing.json`, `subscriptions.json`, `.master.key`, `config.json`, `background.img`, `bg_cache.bin`, `bg_blur.bin`, `proxy.env`, `daemon.lock`, `daemon.sock` (or `daemon.endpoint` on Windows).
 - Xray launches pass `GOMEMLIMIT=48MiB` and `GOGC=50` on all paths (direct spawn, hardened helper `# animeshield-tun-helper-v5`, and fallback privileged script).
-- Use `persist_and_reload(restart_if_active)` only for changes that affect the daemon/Xray (`selected_id`, `tunnel_mode`, `route_preset`, `rules`, ports, DNS, TUN, proxy/auth settings). Use `persist_visual_only()` for pure UI settings (`panel_alpha_pct`, `panel_blur_px`, `bg_dim_pct`, `fit_mode`, `corner_radius`, `ui_scale_pct`, `show_emojis`, `show_hidden_nodes`, ping color thresholds, wallpaper changes).
+- Use `persist_and_reload(restart_if_active)` only for changes that affect the daemon/Xray (`selected_id`, `tunnel_mode`, `rules`, ports, DNS, TUN, proxy/auth settings). Use `persist_visual_only()` for pure UI settings (`panel_alpha_pct`, `panel_blur_px`, `bg_dim_pct`, `fit_mode`, `corner_radius`, `ui_scale_pct`, `show_emojis`, `show_hidden_nodes`, ping color thresholds, wallpaper changes).
 - `DaemonCmd::GetSnapshotSince { logs_seq, pings_seq }` returns `logs: Option<...>` and `pings: Option<...>` incrementally; keep polling payloads minimal.
 - Local inbound ports (`socks_port`, `http_port`) must stay within `1024..=65535` to match the hardened `pkexec` TUN helper validation (`src/xray.rs`).
 - Never block the single-threaded daemon loop on slow external commands (`apply_system_proxy` runs on a background thread guarded by `proxy_lock` and `proxy_gen`).
-- `RoutePreset::Global` must preserve `geoip:private` / private LAN bypass rules so TUN mode does not break local network access.
+- Preserve `geoip:private` / private LAN bypass rules so TUN mode does not break local network access.
 - Never hardcode or commit user-specific paths, credentials, or subscription URLs.
 
 ## Git Workflow

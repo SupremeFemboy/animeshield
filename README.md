@@ -35,7 +35,7 @@ Closing the window only closes the GUI while keeping your tray icon and VPN tunn
   - **TUN** (`animeshield0`): routes system traffic via `0.0.0.0/1` & `128.0.0.0/1` with configurable MTU and optional FakeDNS. Installs a Polkit rule on the first `pkexec` prompt so future connections don't ask for your password again.
   - **System Proxy**: configures GNOME `gsettings` system proxy without root privileges.
   - **Manual**: exposes local `SOCKS5` (`:10808`) and `HTTP` (`:10809`) ports without modifying system settings.
-- **Flexible Routing & Rule Builder.** Includes `Smart RU`, `Global`, `Streaming`, and `Custom` presets, `Final` (`PROXY` / `DIRECT`) fallback, `domainStrategy` (`AsIs` by default, `IPIfNonMatch`, `IPOnDemand`) with FakeDNS pool protection, and a visual rule editor (domains, running processes, IP/CIDR, ports, network, protocol, `inboundTag`).
+- **Flexible Routing & Rule Builder.** Includes `Final` (`PROXY` / `DIRECT`) fallback, `domainStrategy` (`AsIs` by default, `IPIfNonMatch`, `IPOnDemand`) with FakeDNS pool protection, and a visual rule editor (domains, running processes, IP/CIDR, ports, network, protocol, `inboundTag`).
 - **Direct Latency Ping & Node Management.** Automatically bypasses active TUN interfaces and FakeDNS so TCP ping always measures direct server latency. Supports configurable yellow/red thresholds (ms), shows `н/д` for unreachable nodes, and lets you hide or unhide nodes.
 - **Tokyo Night Frosted-Glass UI.** Custom GPU-accelerated glass blur (`GlassPanel` on `wgpu`), panel opacity, background dim, Cover/Contain fit, 27 built-in wallpaper themes + drag-and-drop custom wallpapers, corner rounding (`0–24 px`), customizable connect button (shape, size, drag offset), collapsible sidebar, hideable node card, UI scale (`75–150%`), Hide IPs masking, cached vector icons & flags, remember-and-auto-connect on startup, and encrypted subscriptions (`AES-256-GCM` via OS keyring or local `.master.key`).
 
@@ -128,7 +128,7 @@ animeshield --gui
 ### Build from Source
 
 ```bash
-git clone https://github.com/RustBlyat/animeshield
+git clone https://github.com/SupremeFemboy/animeshield
 cd animeshield
 cargo build --release
 ./target/release/animeshield
