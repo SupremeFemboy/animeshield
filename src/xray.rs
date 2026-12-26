@@ -1144,10 +1144,15 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
     ];
 
     if params.mode == TunnelMode::Tun {
-        let mut dest_override = vec!["http", "tls", "quic"];
+        let mut dest_override = if params.opt_sniffing {
+            vec!["http", "tls", "quic"]
+        } else {
+            Vec::new()
+        };
         if params.fakedns {
             dest_override.push("fakedns");
         }
+        let tun_sniffing_enabled = params.opt_sniffing || params.fakedns;
         let gateway = if params.ipv6 {
             json!(["172.19.0.1/30", "fd00:19::1/126"])
         } else {
@@ -1180,7 +1185,7 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                 "protocol": "tun",
                 "settings": tun_settings,
                 "sniffing": {
-                    "enabled": params.opt_sniffing,
+                    "enabled": tun_sniffing_enabled,
                     "destOverride": dest_override,
                     "routeOnly": !params.fakedns && params.sniffing_route_only
                 }
