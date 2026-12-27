@@ -14,6 +14,8 @@ All notable changes to AnimeShield are documented in this file.
 - **Direct DNS resolution for `direct_domains` (`xray.rs`):** Tag the `direct_domains` DNS server entry as `dns-direct` and route `inboundTag: ["dns-direct"]` to `direct`, so direct domains resolve even when the proxy server is slow or unreachable.
 
 ### Changed
+- **Auto-reconnect limit (`daemon.rs`):** Reduced maximum automatic reconnection attempts from `5` to `2` (stopping after 2 failed attempts instead of retrying 5 times).
+- **Lock connect button position (`app.rs`, `storage.rs`):** Added a `Закрепить` / `Закреплена` toggle button in **Settings → Кнопка подключения** (persisted as `orb_locked` in `settings.cfg`) that prevents accidental drag-repositioning when holding the connect button.
 - **Prefer `jq` over `python3` in TUN helper (`xray.rs`, `PKGBUILD`, `.github/workflows/build.yml`):** Check `jq` first for faster, lighter JSON validation (with `python3` as fallback); updated `PKGBUILD` `optdepends` and `.deb`/`.rpm` `Recommends` to list `jq`.
 - **Hide unsupported toggles (`app.rs`, `model.rs`):** Added `Node::supports_mux()`; hide the `Mux` toggle and `Mux concurrency` slider when the selected outbound does not support `settings.multiplex`, and hide the `AdBlock` toggle when no enabled `category-ads-all` routing rule is present.
 

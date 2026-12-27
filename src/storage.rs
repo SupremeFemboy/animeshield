@@ -117,6 +117,7 @@ pub struct PersistedState {
     pub orb_size: f32,
     pub orb_offset_x: f32,
     pub orb_offset_y: f32,
+    pub orb_locked: bool,
     pub ui_scale_pct: f32,
     pub sidebar_collapsed: bool,
     pub node_card_hidden: bool,
@@ -176,6 +177,7 @@ impl Default for PersistedState {
             orb_size: 100.0,
             orb_offset_x: 0.0,
             orb_offset_y: 0.0,
+            orb_locked: false,
             ui_scale_pct: 100.0,
             sidebar_collapsed: false,
             node_card_hidden: false,
@@ -808,6 +810,7 @@ pub fn save_state(state: &PersistedState) {
          orb_size={:.1}\n\
          orb_offset_x={:.3}\n\
          orb_offset_y={:.3}\n\
+         orb_locked={}\n\
          ui_scale_pct={:.2}\n\
          sidebar_collapsed={}\n\
          node_card_hidden={}\n\
@@ -852,6 +855,7 @@ pub fn save_state(state: &PersistedState) {
         state.orb_size,
         state.orb_offset_x,
         state.orb_offset_y,
+        state.orb_locked,
         state.ui_scale_pct,
         state.sidebar_collapsed,
         state.node_card_hidden,
@@ -991,6 +995,11 @@ pub fn load_state() -> PersistedState {
                     && n.is_finite()
                 {
                     state.orb_offset_y = n.clamp(-1.0, 1.0);
+                }
+            }
+            "orb_locked" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    state.orb_locked = b;
                 }
             }
             "ui_scale_pct" => {
@@ -1265,6 +1274,7 @@ mod tests {
             orb_size: 132.0,
             orb_offset_x: -0.35,
             orb_offset_y: 0.25,
+            orb_locked: true,
             ui_scale_pct: 115.0,
             sidebar_collapsed: true,
             node_card_hidden: true,
@@ -1325,6 +1335,7 @@ mod tests {
         assert_eq!(loaded.orb_size, 132.0);
         assert!((loaded.orb_offset_x - (-0.35)).abs() < 0.002);
         assert!((loaded.orb_offset_y - 0.25).abs() < 0.002);
+        assert!(loaded.orb_locked);
         assert_eq!(loaded.ui_scale_pct, 115.0);
         assert!(loaded.sidebar_collapsed);
         assert!(loaded.node_card_hidden);

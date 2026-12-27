@@ -194,6 +194,7 @@ pub enum Message {
     OrbOffsetYChanged(f32),
     OrbOffsetRelease,
     ResetOrbStyle,
+    ToggleOrbLock,
     OrbPointerDown,
     OrbPointerMoved(iced::Point),
     OrbPointerUp,
@@ -308,6 +309,7 @@ pub struct AnimeShieldApp {
     orb_size: f32,
     orb_offset_x: f32,
     orb_offset_y: f32,
+    orb_locked: bool,
     orb_drag_start: Option<(Option<iced::Point>, f32, f32, bool)>,
     sidebar_collapsed: bool,
     node_card_hidden: bool,
@@ -489,6 +491,7 @@ impl AnimeShieldApp {
             orb_size: saved.orb_size,
             orb_offset_x: saved.orb_offset_x,
             orb_offset_y: saved.orb_offset_y,
+            orb_locked: saved.orb_locked,
             orb_drag_start: None,
             sidebar_collapsed: saved.sidebar_collapsed,
             node_card_hidden: saved.node_card_hidden,
@@ -662,6 +665,7 @@ impl AnimeShieldApp {
             orb_size: self.orb_size,
             orb_offset_x: self.orb_offset_x,
             orb_offset_y: self.orb_offset_y,
+            orb_locked: self.orb_locked,
             ui_scale_pct: self.ui_scale_pct,
             sidebar_collapsed: self.sidebar_collapsed,
             node_card_hidden: self.node_card_hidden,
@@ -1791,10 +1795,23 @@ impl AnimeShieldApp {
                 self.persist_visual_only();
                 self.notify("Кнопка подключения сброшена");
             }
+            Message::ToggleOrbLock => {
+                self.orb_locked = !self.orb_locked;
+                self.orb_drag_start = None;
+                self.persist_visual_only();
+                self.notify(if self.orb_locked {
+                    "Позиция кнопки закреплена"
+                } else {
+                    "Позиция кнопки разблокирована"
+                });
+            }
             Message::OrbPointerDown => {
                 self.orb_drag_start = Some((None, self.orb_offset_x, self.orb_offset_y, false));
             }
             Message::OrbPointerMoved(pos) => {
+                if self.orb_locked {
+                    return Task::none();
+                }
                 if let Some((start_opt, sx, sy, ref mut moved)) = self.orb_drag_start {
                     let Some(start) = start_opt else {
                         // Anchor drag origin on the very first cursor sample after press
@@ -3501,11 +3518,19 @@ impl AnimeShieldApp {
                 row![
                     text("Кнопка подключения").font(BOLD).size(self.fs_section()).color(CYAN),
                     Space::new().width(Length::Fill),
+                    button(
+                        text(if self.orb_locked { "Закреплена" } else { "Закрепить" })
+                            .size(self.fs_meta()),
+                    )
+                    .padding(Padding::from([4, 10]))
+                    .style(theme::subtle_btn_style(self.orb_locked, 6.0))
+                    .on_press(Message::ToggleOrbLock),
                     button(text("Сбросить").size(self.fs_meta()))
                         .padding(Padding::from([4, 10]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::ResetOrbStyle),
                 ]
+                .spacing(6)
                 .align_y(Alignment::Center),
                 row![
                     text("Форма").size(self.fs_body()).color(FG_DIM),
@@ -3538,9 +3563,13 @@ impl AnimeShieldApp {
                     Message::OrbOffsetYChanged,
                     Some(Message::OrbOffsetRelease),
                 ),
-                text("Подсказка: кнопку подключения можно также перетаскивать мышкой прямо на вкладке «Туннель».")
-                    .size(self.fs_meta())
-                    .color(FG_MUTED),
+                text(if self.orb_locked {
+                    "Подсказка: позиция кнопки закреплена — её нельзя случайно сдвинуть мышкой."
+                } else {
+                    "Подсказка: кнопку подключения можно также перетаскивать мышкой прямо на вкладке «Туннель»."
+                })
+                .size(self.fs_meta())
+                .color(FG_MUTED),
             ]
             .spacing(10),
         )

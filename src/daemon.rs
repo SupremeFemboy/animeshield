@@ -976,24 +976,24 @@ impl DaemonState {
                 self.notify("Для TUN нужны права root — выберите System Proxy");
             } else if !was_manual
                 && (self.saved.auto_reconnect || self.saved.remember_connection)
-                && self.reconnect_attempts < 5
+                && self.reconnect_attempts < 2
             {
-                let delay_secs = (2u64 << self.reconnect_attempts.min(4)).min(30);
+                let delay_secs = (2u64 << self.reconnect_attempts.min(1)).min(30);
                 self.reconnect_attempts += 1;
                 self.reconnect_at = Some(now + Duration::from_secs(delay_secs));
                 self.push_log(
                     LogLevel::Info,
                     format!(
-                        "auto-reconnect ({}/5) in {delay_secs}s...",
+                        "auto-reconnect ({}/2) in {delay_secs}s...",
                         self.reconnect_attempts
                     ),
                 );
                 self.notify(format!("Переподключение через {delay_secs}с..."));
-            } else if !was_manual && self.reconnect_attempts >= 5 {
+            } else if !was_manual && self.reconnect_attempts >= 2 {
                 self.reconnect_attempts = 0;
                 self.push_log(
                     LogLevel::Warn,
-                    "auto-reconnect stopped after 5 failed attempts",
+                    "auto-reconnect stopped after 2 failed attempts",
                 );
                 self.notify("Не удалось переподключить Xray");
             } else {
