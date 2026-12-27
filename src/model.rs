@@ -206,6 +206,15 @@ impl OrbShape {
     }
 }
 
+impl Node {
+    /// Returns true if this outbound supports Xray 26.12+ `settings.multiplex`
+    /// (VLESS without XTLS flow, or VMess).
+    pub fn supports_mux(&self) -> bool {
+        matches!(self.protocol, OutboundProtocol::Vless | OutboundProtocol::Vmess)
+            && !(self.protocol == OutboundProtocol::Vless && !self.flow.trim().is_empty())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TunnelMode {
     Tun,

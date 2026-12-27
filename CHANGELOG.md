@@ -2,6 +2,24 @@
 
 All notable changes to AnimeShield are documented in this file.
 
+## [1.0.5] - 2026-12-27
+
+### Fixed
+- **Xray 26.12.22 Multiplex migration (`xray.rs`, `model.rs`):** Replaced ignored legacy `out["mux"]` with `settings.multiplex` for `VLESS` (without XTLS `flow`) and `VMess` outbounds, verified with `xray run -test`.
+- **FakeDNS with `Sniffing` off & local inbounds (`xray.rs`):** Keep `tun-in` FakeDNS `destOverride` enabled whenever `fakedns` is active (even if protocol sniffing is turned off), and also enable `fakedns` `destOverride` on `socks-in` and `http-in` during TUN mode so local proxy clients resolve FakeDNS addresses properly.
+- **TUN teardown & orphan route cleanup (`xray.rs`, helper `v8`):** Save validated TUN interface name in `$TMP_DIR/tun_name`, delete leftover `0.0.0.0/1`, `128.0.0.0/1`, `::/1`, `8000::/1` routes and the TUN interface in `cleanup()` on `EXIT`/`INT`/`TERM`/`HUP`, close inherited `fd 0`/`fd 3` for the child `xray` process, increase graceful `SIGTERM` wait to `1.5s` (`2.5s` EOF wait in `XrayProcess::stop()`), and send `SIGTERM` instead of `SIGKILL` on double-signal shutdown.
+- **Rapid TUN restart race (`daemon.rs`):** Wait briefly (up to `1.5s`) for the previous TUN interface to disappear from `/sys/class/net/` before spawning a new `xray` in TUN mode.
+- **Direct outbound IPv4-only mode (`xray.rs`):** Set `direct` outbound `sockopt.domainStrategy` to `UseIPv4` when `setting_ipv6` is disabled (instead of always `UseIP`).
+- **Case-insensitive `geoip:private` FakeDNS protection (`xray.rs`):** Match `geoip:private` with `eq_ignore_ascii_case` so FakeDNS pool IPs (`198.18.0.0/15`, `2001:2::/48`) are always routed to `proxy` before `geoip:private -> direct`.
+- **Direct DNS resolution for `direct_domains` (`xray.rs`):** Tag the `direct_domains` DNS server entry as `dns-direct` and route `inboundTag: ["dns-direct"]` to `direct`, so direct domains resolve even when the proxy server is slow or unreachable.
+
+### Changed
+- **Prefer `jq` over `python3` in TUN helper (`xray.rs`, `PKGBUILD`, `.github/workflows/build.yml`):** Check `jq` first for faster, lighter JSON validation (with `python3` as fallback); updated `PKGBUILD` `optdepends` and `.deb`/`.rpm` `Recommends` to list `jq`.
+- **Hide unsupported toggles (`app.rs`, `model.rs`):** Added `Node::supports_mux()`; hide the `Mux` toggle and `Mux concurrency` slider when the selected outbound does not support `settings.multiplex`, and hide the `AdBlock` toggle when no enabled `category-ads-all` routing rule is present.
+
+### Docs
+- Updated `AGENTS.md` (TUN helper marker `v8`), `README.md`, and `README.ru.md` (`jq` optional dependency and FakeDNS/DNS notes).
+
 ## [1.0.4] - 2026-12-25
 
 ### Security & Hardening (`pkexec` / `polkit` helper `v6`)

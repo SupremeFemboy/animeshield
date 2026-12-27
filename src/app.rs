@@ -2855,19 +2855,39 @@ impl AnimeShieldApp {
         ]
         .spacing(8);
 
-        let toggles = row![
+        let has_adblock_rule = self.rules.iter().any(|r| {
+            r.enabled
+                && (r.domains.contains("category-ads-all")
+                    || r.match_expr.contains("category-ads-all"))
+        });
+        let supports_mux = self.current_node().is_some_and(Node::supports_mux);
+
+        let mut toggles = row![
             toggler(self.opt_sniffing)
                 .label("Sniffing")
                 .on_toggle(|_| Message::ToggleSniffing)
                 .style(theme::tn_toggler_style),
-            toggler(self.opt_adblock)
-                .label("AdBlock")
-                .on_toggle(|_| Message::ToggleAdblock)
-                .style(theme::tn_toggler_style),
-            toggler(self.opt_mux)
-                .label("Mux")
-                .on_toggle(|_| Message::ToggleMux)
-                .style(theme::tn_toggler_style),
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center);
+
+        if has_adblock_rule {
+            toggles = toggles.push(
+                toggler(self.opt_adblock)
+                    .label("AdBlock")
+                    .on_toggle(|_| Message::ToggleAdblock)
+                    .style(theme::tn_toggler_style),
+            );
+        }
+        if supports_mux {
+            toggles = toggles.push(
+                toggler(self.opt_mux)
+                    .label("Mux")
+                    .on_toggle(|_| Message::ToggleMux)
+                    .style(theme::tn_toggler_style),
+            );
+        }
+        toggles = toggles.push(
             button(icons::icon(
                 IconKind::Eye {
                     crossed: self.node_card_hidden,
@@ -2878,9 +2898,7 @@ impl AnimeShieldApp {
             .padding(Padding::from([4, 6]))
             .style(theme::nav_btn_style(false, 6.0))
             .on_press(Message::ToggleNodeCard),
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center);
+        );
 
         let sidebar_w = self.sidebar_width();
         let content_w = self.window_size.width - sidebar_w - 68.0;
@@ -3222,7 +3240,7 @@ impl AnimeShieldApp {
         .width(Length::Fill)
         .style(theme::section_card_style());
 
-        let core = container(
+        let core_card =
             column![
                 text("Ядро Xray и сеть").font(BOLD).size(self.fs_section()).color(CYAN),
                 row![
@@ -3320,6 +3338,10 @@ impl AnimeShieldApp {
                 setting_toggle_s(self.fs_body(), "Отправлять HWID в подписку", self.send_hwid, |_| Message::ToggleSendHwid),
                 setting_toggle_s(self.fs_body(), "Sniffing routeOnly", self.sniffing_route_only, |_| Message::ToggleSniffingRouteOnly),
                 setting_toggle_s(self.fs_body(), "Kill Switch", self.setting_kill_switch, |_| Message::ToggleKillSwitch),
+            ]
+            .spacing(10);
+        let core_card = if self.current_node().is_some_and(Node::supports_mux) {
+            core_card.push(
                 row![
                     text(format!("Mux concurrency: {}", self.mux_concurrency)).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
@@ -3329,9 +3351,11 @@ impl AnimeShieldApp {
                         .style(theme::tn_slider_style),
                 ]
                 .align_y(Alignment::Center),
-            ]
-            .spacing(10),
-        )
+            )
+        } else {
+            core_card
+        };
+        let core = container(core_card)
         .padding(14)
         .width(Length::Fill)
         .style(theme::section_card_style());

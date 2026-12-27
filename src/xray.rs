@@ -47,7 +47,8 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
     let pid = ACTIVE_XRAY_PID.swap(0, Ordering::SeqCst);
     if pid != 0 {
         unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            // Send SIGTERM first so Xray can clean up TUN interface and routes.
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
         }
     }
     unsafe {
@@ -323,7 +324,7 @@ pub struct XrayProcess {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const TUN_LIB_DIR: &str = "/usr/local/lib/animeshield";
 #[cfg_attr(not(unix), allow(dead_code))]
-pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v7";
+pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v8";
 
 #[cfg(unix)]
 fn current_username() -> String {
@@ -589,7 +590,7 @@ trap cleanup_install EXIT
 
 cat > "$HELPER_TMP" <<'HDR'
 #!/bin/sh
-# animeshield-tun-helper-v7
+# animeshield-tun-helper-v8
 set -eu
 umask 077
 HDR
@@ -643,7 +644,32 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-if command -v python3 >/dev/null 2>&1; then
+if command -v jq >/dev/null 2>&1; then
+    if [ -L "$SRC_CFG" ] || [ ! -f "$SRC_CFG" ]; then
+        echo "animeshield-tun: config.json missing or is a symlink" >&2
+        exit 1
+    fi
+    head -c 2097153 < "$SRC_CFG" > "$TMP_CFG"
+    chmod 0600 "$TMP_CFG"
+    CFG_SIZE=$(wc -c < "$TMP_CFG" | tr -d ' ')
+    if [ -z "$CFG_SIZE" ] || [ "$CFG_SIZE" -le 0 ] || [ "$CFG_SIZE" -gt 2097152 ]; then
+        echo "animeshield-tun: config.json size out of allowed bounds" >&2
+        exit 1
+    fi
+    SAN=$(jq -e '
+        type == "object"
+        and ((keys - ["log","inbounds","outbounds","routing","dns","fakedns"]) | length == 0)
+        and (if .log then (.log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)) else . end)
+        and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535)) and ((.protocol != "tun") or ((.settings.name // null) == null) or ((.settings.name | type == "string") and (.settings.name | test("^[A-Za-z0-9_.-]{1,15}$"))))))
+        and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns") and ((.protocol != "freedom") or ((.settings.redirect // null) == null))))
+        and .
+    ' "$TMP_CFG") || { echo "animeshield-tun: config validation failed" >&2; exit 1; }
+    printf '%s\n' "$SAN" > "$TMP_CFG"
+    TUN_NAME=$(jq -r '[.inbounds[]? | select(.protocol == "tun") | .settings.name // empty][0] // empty' "$TMP_CFG" 2>/dev/null || true)
+    if [ -n "$TUN_NAME" ]; then
+        printf '%s' "$TUN_NAME" > "$TUN_FILE"
+    fi
+elif command -v python3 >/dev/null 2>&1; then
     python3 - "$SRC_CFG" "$TMP_CFG" "$TUN_FILE" <<'PYEOF'
 import json, os, re, stat, sys
 src, dst, tun_file = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -714,33 +740,8 @@ if tun_name:
     finally:
         os.close(tf_fd)
 PYEOF
-elif command -v jq >/dev/null 2>&1; then
-    if [ -L "$SRC_CFG" ] || [ ! -f "$SRC_CFG" ]; then
-        echo "animeshield-tun: config.json missing or is a symlink" >&2
-        exit 1
-    fi
-    head -c 2097153 < "$SRC_CFG" > "$TMP_CFG"
-    chmod 0600 "$TMP_CFG"
-    CFG_SIZE=$(wc -c < "$TMP_CFG" | tr -d ' ')
-    if [ -z "$CFG_SIZE" ] || [ "$CFG_SIZE" -le 0 ] || [ "$CFG_SIZE" -gt 2097152 ]; then
-        echo "animeshield-tun: config.json size out of allowed bounds" >&2
-        exit 1
-    fi
-    SAN=$(jq -e '
-        type == "object"
-        and ((keys - ["log","inbounds","outbounds","routing","dns","fakedns"]) | length == 0)
-        and (if .log then (.log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)) else . end)
-        and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535)) and ((.protocol != "tun") or ((.settings.name // null) == null) or ((.settings.name | type == "string") and (.settings.name | test("^[A-Za-z0-9_.-]{1,15}$"))))))
-        and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns") and ((.protocol != "freedom") or ((.settings.redirect // null) == null))))
-        and .
-    ' "$TMP_CFG") || { echo "animeshield-tun: config validation failed" >&2; exit 1; }
-    printf '%s\n' "$SAN" > "$TMP_CFG"
-    TUN_NAME=$(jq -r '[.inbounds[]? | select(.protocol == "tun") | .settings.name // empty][0] // empty' "$TMP_CFG" 2>/dev/null || true)
-    if [ -n "$TUN_NAME" ]; then
-        printf '%s' "$TUN_NAME" > "$TUN_FILE"
-    fi
 else
-    echo "animeshield-tun: python3 or jq is required for secure config validation" >&2
+    echo "animeshield-tun: jq or python3 is required for secure config validation" >&2
     exit 1
 fi
 
@@ -1174,6 +1175,24 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
         .cloned()
         .unwrap_or_else(|| "1.1.1.1".into());
 
+    let tun_fakedns = params.mode == TunnelMode::Tun && params.fakedns;
+    let mut socks_dest = if params.opt_sniffing {
+        vec!["http", "tls", "quic"]
+    } else {
+        Vec::new()
+    };
+    let mut http_dest = if params.opt_sniffing {
+        vec!["http", "tls"]
+    } else {
+        Vec::new()
+    };
+    if tun_fakedns {
+        socks_dest.push("fakedns");
+        http_dest.push("fakedns");
+    }
+    let local_sniffing_enabled = params.opt_sniffing || tun_fakedns;
+    let local_route_only = !tun_fakedns && params.sniffing_route_only;
+
     let mut inbounds = vec![
         json!({
             "tag": "socks-in",
@@ -1182,9 +1201,9 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
             "protocol": "socks",
             "settings": { "auth": "noauth", "udp": true },
             "sniffing": {
-                "enabled": params.opt_sniffing,
-                "destOverride": ["http", "tls", "quic"],
-                "routeOnly": params.sniffing_route_only
+                "enabled": local_sniffing_enabled,
+                "destOverride": socks_dest,
+                "routeOnly": local_route_only
             }
         }),
         json!({
@@ -1193,9 +1212,9 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
             "port": params.http_port,
             "protocol": "http",
             "sniffing": {
-                "enabled": params.opt_sniffing,
-                "destOverride": ["http", "tls"],
-                "routeOnly": params.sniffing_route_only
+                "enabled": local_sniffing_enabled,
+                "destOverride": http_dest,
+                "routeOnly": local_route_only
             }
         }),
     ];
@@ -1260,6 +1279,12 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
     let mut rules_json: Vec<Value> = Vec::new();
     let mut direct_domains: Vec<String> = Vec::new();
     if params.mode == TunnelMode::Tun {
+        // 0. DNS queries for direct_domains bypass proxy so they keep working even if proxy is down.
+        rules_json.push(json!({
+            "type": "field",
+            "inboundTag": ["dns-direct"],
+            "outboundTag": "direct"
+        }));
         // 1. Xray's own internal DNS queries always go through the encrypted proxy tunnel.
         rules_json.push(json!({
             "type": "field",
@@ -1445,7 +1470,7 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                 && params.mode == TunnelMode::Tun
                 && params.default_outbound == RuleAction::Proxy
                 && r.action == RuleAction::Direct
-                && ips.iter().any(|ip| ip == "geoip:private")
+                && ips.iter().any(|ip| ip.eq_ignore_ascii_case("geoip:private"))
             {
                 let fake_ips = if params.ipv6 {
                     json!(["198.18.0.0/15", "2001:2::/48"])
@@ -1508,7 +1533,7 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
             "protocol": "freedom",
             "streamSettings": {
                 "sockopt": {
-                    "domainStrategy": "UseIP"
+                    "domainStrategy": if params.ipv6 { "UseIP" } else { "UseIPv4" }
                 }
             }
         }),
@@ -1541,7 +1566,8 @@ pub fn build_xray_config(params: &CoreConfigParams<'_>) -> Value {
                 };
                 servers.push(json!({
                     "address": tcp_dns,
-                    "domains": direct_domains
+                    "domains": direct_domains,
+                    "tag": "dns-direct"
                 }));
             }
             servers.push(json!("fakedns"));
@@ -1955,7 +1981,7 @@ fn build_proxy_outbound(
         });
     }
 
-    let settings = match n.protocol {
+    let mut settings = match n.protocol {
         OutboundProtocol::Vless => {
             let mut st = json!({
                 "address": n.host,
@@ -1987,6 +2013,13 @@ fn build_proxy_outbound(
         }),
         OutboundProtocol::Hysteria => unreachable!(),
     };
+
+    if mux_enabled && n.supports_mux() {
+        settings["multiplex"] = json!({
+            "enabled": true,
+            "concurrency": mux_concurrency.clamp(1, 128)
+        });
+    }
 
     let net = if n.network.trim().is_empty() {
         "tcp".to_string()
@@ -2082,22 +2115,12 @@ fn build_proxy_outbound(
         "tcpKeepAliveInterval": 15
     });
 
-    let mut out = json!({
+    json!({
         "tag": "proxy",
         "protocol": n.protocol.as_xray_name(),
         "settings": settings,
         "streamSettings": stream,
-    });
-
-    let is_vless_vision = n.protocol == OutboundProtocol::Vless && !n.flow.is_empty();
-    if mux_enabled && !is_vless_vision {
-        out["mux"] = json!({
-            "enabled": true,
-            "concurrency": mux_concurrency.clamp(1, 128)
-        });
-    }
-
-    out
+    })
 }
 
 pub const PING_UNREACHABLE: u32 = u32::MAX;
@@ -4264,7 +4287,8 @@ mod tests {
             has_geosite: false,
         });
         assert_eq!(cfg["outbounds"][0]["protocol"], "vless");
-        assert_eq!(cfg["outbounds"][0]["mux"]["enabled"], true);
+        assert!(cfg["outbounds"][0].get("mux").is_none());
+        assert_eq!(cfg["outbounds"][0]["settings"]["multiplex"]["enabled"], true);
         assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 2);
 
         let tun_cfg = build_xray_config(&CoreConfigParams {
@@ -4581,8 +4605,15 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
 
         assert_eq!(
             smart_cfg["outbounds"][1]["streamSettings"]["sockopt"]["domainStrategy"],
-            "UseIP"
+            "UseIPv4"
         );
+        assert_eq!(smart_cfg["dns"]["servers"][0]["tag"], "dns-direct");
+        assert_eq!(smart_cfg["inbounds"][1]["sniffing"]["enabled"], true);
+        assert_eq!(smart_cfg["inbounds"][1]["sniffing"]["destOverride"], json!(["http", "tls", "quic", "fakedns"]));
+        assert_eq!(smart_cfg["inbounds"][2]["sniffing"]["destOverride"], json!(["http", "tls", "fakedns"]));
+        assert!(smart_cfg["routing"]["rules"].as_array().unwrap().iter().any(|r| {
+            r["inboundTag"] == json!(["dns-direct"]) && r["outboundTag"] == "direct"
+        }));
         let servers = smart_cfg["dns"]["servers"].as_array().unwrap();
         assert_eq!(servers[0]["address"], "tcp://1.1.1.1");
         assert_eq!(servers[0]["domains"], json!(["geosite:category-ru"]));

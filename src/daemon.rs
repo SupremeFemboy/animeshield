@@ -558,6 +558,23 @@ impl DaemonState {
 
         let n = current;
         let use_pkexec = self.saved.tunnel_mode == TunnelMode::Tun;
+        #[cfg(target_os = "linux")]
+        if use_pkexec {
+            // Wait briefly for a previously stopped TUN interface to be removed by the kernel
+            // so rapid node/setting switches don't fail with "device or resource busy".
+            let tun_iface = if self.saved.tun_name.trim().is_empty() {
+                "animeshield0"
+            } else {
+                self.saved.tun_name.trim()
+            };
+            let sys_path = Path::new("/sys/class/net").join(tun_iface);
+            for _ in 0..15 {
+                if !sys_path.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         #[cfg(unix)]
         let need_helper = use_pkexec && unsafe { libc::geteuid() != 0 };
         #[cfg(not(unix))]
