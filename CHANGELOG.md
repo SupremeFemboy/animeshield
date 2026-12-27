@@ -5,6 +5,7 @@ All notable changes to AnimeShield are documented in this file.
 ## [1.0.5] - 2026-12-27
 
 ### Fixed
+- **TUN helper `jq` validator returning `true` instead of JSON (`xray.rs`, helper `v9`):** Fixed `jq -e '... and .'` (in `jq`, `and` always evaluates to a boolean, so `config.json` was overwritten with literal `true`). Now validates into `as $ok`, sanitizes `.log` via `|=`, and outputs the sanitized JSON object on success (or calls `error(...)` on failure). Bumped marker to `# animeshield-tun-helper-v9` so existing `v8` helpers auto-upgrade.
 - **Marquee vertical alignment (`marquee.rs`):** Pass top-left coordinates (`top_y`) and `Vertical::Top` to `fill_paragraph` so node names and protocols are no longer clipped vertically.
 - **Xray 26.12.22 Multiplex migration (`xray.rs`, `model.rs`):** Replaced ignored legacy `out["mux"]` with `settings.multiplex` for `VLESS` (without XTLS `flow`) and `VMess` outbounds, verified with `xray run -test`.
 - **FakeDNS with `Sniffing` off & local inbounds (`xray.rs`):** Keep `tun-in` FakeDNS `destOverride` enabled whenever `fakedns` is active (even if protocol sniffing is turned off), and also enable `fakedns` `destOverride` on `socks-in` and `http-in` during TUN mode so local proxy clients resolve FakeDNS addresses properly.
@@ -34,7 +35,7 @@ All notable changes to AnimeShield are documented in this file.
 - **Hide unsupported toggles (`app.rs`, `model.rs`):** Added `Node::supports_mux()`; hide the `Mux` toggle and `Mux concurrency` slider when the selected outbound does not support `settings.multiplex`, and hide the `AdBlock` toggle when no enabled `category-ads-all` routing rule is present.
 
 ### Docs
-- Updated `AGENTS.md` (TUN helper marker `v8`), `README.md`, and `README.ru.md` (`jq` optional dependency and FakeDNS/DNS notes).
+- Updated `AGENTS.md` (TUN helper marker `v9`), `README.md`, and `README.ru.md` (`jq` optional dependency and FakeDNS/DNS notes).
 
 ## [1.0.4] - 2026-12-25
 

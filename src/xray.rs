@@ -324,7 +324,7 @@ pub struct XrayProcess {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const TUN_LIB_DIR: &str = "/usr/local/lib/animeshield";
 #[cfg_attr(not(unix), allow(dead_code))]
-pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v8";
+pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v9";
 
 #[cfg(unix)]
 fn current_username() -> String {
@@ -590,7 +590,7 @@ trap cleanup_install EXIT
 
 cat > "$HELPER_TMP" <<'HDR'
 #!/bin/sh
-# animeshield-tun-helper-v8
+# animeshield-tun-helper-v9
 set -eu
 umask 077
 HDR
@@ -659,10 +659,18 @@ if command -v jq >/dev/null 2>&1; then
     SAN=$(jq -e '
         type == "object"
         and ((keys - ["log","inbounds","outbounds","routing","dns","fakedns"]) | length == 0)
-        and (if .log then (.log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)) else . end)
         and ((.inbounds // []) | all(type == "object" and (.protocol == "tun" or .protocol == "socks" or .protocol == "http") and ((.port == null) or ((.port | type == "number") and (.port == (.port | floor)) and .port >= 1024 and .port <= 65535)) and ((.protocol != "tun") or ((.settings.name // null) == null) or ((.settings.name | type == "string") and (.settings.name | test("^[A-Za-z0-9_.-]{1,15}$"))))))
         and ((.outbounds // []) | all(type == "object" and (.protocol == "vless" or .protocol == "vmess" or .protocol == "trojan" or .protocol == "shadowsocks" or .protocol == "hysteria" or .protocol == "freedom" or .protocol == "blackhole" or .protocol == "dns") and ((.protocol != "freedom") or ((.settings.redirect // null) == null))))
-        and .
+        as $ok
+        | if $ok then
+            if (.log | type) == "object" then
+                .log |= (del(.access, .error) | if (.loglevel // "warning") | IN("debug","info","warning","error","none") then . else .loglevel = "warning" end)
+            else
+                .
+            end
+          else
+            error("config validation failed")
+          end
     ' "$TMP_CFG") || { echo "animeshield-tun: config validation failed" >&2; exit 1; }
     printf '%s\n' "$SAN" > "$TMP_CFG"
     TUN_NAME=$(jq -r '[.inbounds[]? | select(.protocol == "tun") | .settings.name // empty][0] // empty' "$TMP_CFG" 2>/dev/null || true)

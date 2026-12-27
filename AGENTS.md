@@ -40,7 +40,7 @@ Key architectural pattern: **headless daemon + on-demand GUI**.
     ├── model.rs         # Serializable data models (Node, RouteRule, OutboundProtocol, TunnelMode, monitor auto-scale, defaults)
     ├── storage.rs       # Atomic XDG persistence (~/.config/animeshield/: settings.cfg, nodes.json, routing.json, subscriptions.json, bg_cache.bin, bg_blur.bin)
     ├── daemon.rs        # Unix socket / Windows TCP IPC (DaemonCmd, DaemonResp, DaemonSnapshot with logs_seq/pings_seq), xray & tray lifecycle
-    ├── xray.rs          # Embedded core SHA-256 sync, hardened pkexec TUN helper (v8), GOMEMLIMIT/GOGC, config.json builder, TUN-bypass ping, link/sub parsers
+    ├── xray.rs          # Embedded core SHA-256 sync, hardened pkexec TUN helper (v9), GOMEMLIMIT/GOGC, config.json builder, TUN-bypass ping, link/sub parsers
     └── tray.rs          # ksni StatusNotifierItem tray controller (Linux) / tray-icon + muda (Windows)
 ```
 
@@ -90,7 +90,7 @@ cargo build --release
 ## Persistence, IPC & TUN Rules
 
 - All runtime config and state live under `$XDG_CONFIG_HOME/animeshield` (`~/.config/animeshield`): `settings.cfg`, `nodes.json`, `routing.json`, `subscriptions.json`, `.master.key`, `config.json`, `background.img`, `bg_cache.bin`, `bg_blur.bin`, `proxy.env`, `daemon.lock`, `daemon.sock` (or `daemon.endpoint` on Windows).
-- Xray launches pass `GOMEMLIMIT=48MiB` and `GOGC=50` on all paths (direct spawn, hardened helper `# animeshield-tun-helper-v8`, and fallback privileged script).
+- Xray launches pass `GOMEMLIMIT=48MiB` and `GOGC=50` on all paths (direct spawn, hardened helper `# animeshield-tun-helper-v9`, and fallback privileged script).
 - Use `persist_and_reload(restart_if_active)` only for changes that affect the daemon/Xray (`selected_id`, `tunnel_mode`, `rules`, ports, DNS, TUN, proxy/auth settings). Use `persist_visual_only()` for pure UI settings (`panel_alpha_pct`, `panel_blur_px`, `bg_dim_pct`, `fit_mode`, `corner_radius`, `ui_scale_pct`, `show_emojis`, `show_hidden_nodes`, ping color thresholds, wallpaper changes).
 - `DaemonCmd::GetSnapshotSince { logs_seq, pings_seq }` returns `logs: Option<...>` and `pings: Option<...>` incrementally; keep polling payloads minimal.
 - Local inbound ports (`socks_port`, `http_port`) must stay within `1024..=65535` to match the hardened `pkexec` TUN helper validation (`src/xray.rs`).
