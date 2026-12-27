@@ -64,7 +64,7 @@ impl MarqueeText {
             line_height: self.line_height,
             font: self.font,
             align_x: Alignment::Left,
-            align_y: Vertical::Center,
+            align_y: Vertical::Top,
             shaping: Shaping::Advanced,
             wrapping: Wrapping::None,
         }
@@ -191,13 +191,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             return;
         };
         let overflow = state.text_width - bounds.width;
-        let center_y = bounds.y + bounds.height * 0.5;
+        let top_y = bounds.y + (bounds.height - state.text_height) * 0.5;
 
         if overflow <= 1.0 {
             text::Renderer::fill_paragraph(
                 renderer,
                 paragraph,
-                Point::new(bounds.x, center_y),
+                Point::new(bounds.x, top_y),
                 self.color,
                 clip,
             );
@@ -209,7 +209,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             text::Renderer::fill_paragraph(
                 renderer,
                 ell,
-                Point::new(bounds.x, center_y),
+                Point::new(bounds.x, top_y),
                 self.color,
                 clip,
             );
@@ -229,7 +229,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
         text::Renderer::fill_paragraph(
             renderer,
             paragraph,
-            Point::new(bounds.x - offset, center_y),
+            Point::new(bounds.x - offset, top_y),
             self.color,
             clip,
         );
@@ -237,7 +237,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             text::Renderer::fill_paragraph(
                 renderer,
                 paragraph,
-                Point::new(bounds.x - offset + loop_dist, center_y),
+                Point::new(bounds.x - offset + loop_dist, top_y),
                 self.color,
                 clip,
             );
