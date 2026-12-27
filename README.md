@@ -85,6 +85,7 @@ src/
 ├── app.rs           # iced 0.14 Tokyo Night frosted-glass GUI (--gui client), panes, modals, worker threads, wallpaper decoding
 ├── glass.rs         # custom iced GlassPanel widget rendering clipped blurred wallpaper slice + tint/border/glow
 ├── marquee.rs       # custom iced MarqueeText widget for smooth horizontal scrolling of long node names/protocols
+├── tooltip.rs       # custom iced StillTooltip widget (1.3s cursor-stillness hover tooltips)
 ├── icons.rs         # cached Canvas vector icons & country flags
 ├── icon.rs          # procedural SDF window (RGBA) & tray (ARGB) icons
 ├── theme.rs         # Tokyo Night palette & iced widget styles

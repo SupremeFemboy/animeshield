@@ -23,6 +23,7 @@ use crate::model::{
 use crate::storage::{self, BgCache, PersistedState};
 use crate::theme::{self, BLUE, COMMENT, CYAN, FG, FG_DIM, FG_MUTED, GREEN, PURPLE, RED, YELLOW};
 use crate::themes;
+use crate::tooltip::tip;
 use crate::xray::{self, CoreConfigParams};
 
 const ALL_GROUPS_LABEL: &str = "Все группы";
@@ -151,6 +152,7 @@ pub enum Message {
     ToggleAutoReconnect(bool),
     ToggleAutoPing(bool),
     ToggleShowEmojis(bool),
+    ToggleTooltips(bool),
     ToggleHideIps(bool),
     ToggleSidebar,
     SidebarAnimTick,
@@ -226,6 +228,7 @@ pub struct AnimeShieldApp {
     hidden_node_ids: Vec<String>,
     show_hidden_nodes: bool,
     show_emojis: bool,
+    show_tooltips: bool,
     hide_ips: bool,
     ip_joke_idx: usize,
     sni_joke_idx: usize,
@@ -393,6 +396,7 @@ impl AnimeShieldApp {
             hidden_node_ids: saved.hidden_node_ids.clone(),
             show_hidden_nodes: saved.show_hidden_nodes,
             show_emojis: saved.show_emojis,
+            show_tooltips: saved.show_tooltips,
             hide_ips: saved.hide_ips,
             ip_joke_idx: 0,
             sni_joke_idx: 0,
@@ -681,6 +685,7 @@ impl AnimeShieldApp {
             hidden_node_ids: self.hidden_node_ids.clone(),
             show_hidden_nodes: self.show_hidden_nodes,
             show_emojis: self.show_emojis,
+            show_tooltips: self.show_tooltips,
             hide_ips: self.hide_ips,
             setting_fakedns: self.setting_fakedns,
             setting_ipv6: self.setting_ipv6,
@@ -1547,6 +1552,10 @@ impl AnimeShieldApp {
             }
             Message::ToggleShowEmojis(v) => {
                 self.show_emojis = v;
+                self.persist_visual_only();
+            }
+            Message::ToggleTooltips(v) => {
+                self.show_tooltips = v;
                 self.persist_visual_only();
             }
             Message::ToggleHideIps(v) => {
@@ -2866,9 +2875,24 @@ impl AnimeShieldApp {
         };
 
         let modes = row![
-            mode_btn_s(self.fs_body(), TunnelMode::Tun.label(), self.tunnel_mode == TunnelMode::Tun, Message::SetTunnelMode(TunnelMode::Tun)),
-            mode_btn_s(self.fs_body(), TunnelMode::SystemProxy.label(), self.tunnel_mode == TunnelMode::SystemProxy, Message::SetTunnelMode(TunnelMode::SystemProxy)),
-            mode_btn_s(self.fs_body(), TunnelMode::Manual.label(), self.tunnel_mode == TunnelMode::Manual, Message::SetTunnelMode(TunnelMode::Manual)),
+            tip(
+                self.show_tooltips,
+                mode_btn_s(self.fs_body(), TunnelMode::Tun.label(), self.tunnel_mode == TunnelMode::Tun, Message::SetTunnelMode(TunnelMode::Tun)),
+                "Системный TUN-интерфейс (перехватывает весь трафик ПК, включая игры и терминал; нужны права polkit).",
+                self.fs_meta(),
+            ),
+            tip(
+                self.show_tooltips,
+                mode_btn_s(self.fs_body(), TunnelMode::SystemProxy.label(), self.tunnel_mode == TunnelMode::SystemProxy, Message::SetTunnelMode(TunnelMode::SystemProxy)),
+                "Настраивает системный прокси GNOME (gsettings) без прав суперпользователя.",
+                self.fs_meta(),
+            ),
+            tip(
+                self.show_tooltips,
+                mode_btn_s(self.fs_body(), TunnelMode::Manual.label(), self.tunnel_mode == TunnelMode::Manual, Message::SetTunnelMode(TunnelMode::Manual)),
+                "Открывает локальные порты SOCKS5 и HTTP без изменения системных настроек.",
+                self.fs_meta(),
+            ),
         ]
         .spacing(8);
 
@@ -2880,31 +2904,43 @@ impl AnimeShieldApp {
         let supports_mux = self.current_node().is_some_and(Node::supports_mux);
 
         let mut toggles = row![
-            toggler(self.opt_sniffing)
-                .label("Sniffing")
-                .on_toggle(|_| Message::ToggleSniffing)
-                .style(theme::tn_toggler_style),
+            tip(
+                self.show_tooltips,
+                toggler(self.opt_sniffing)
+                    .label("Sniffing")
+                    .on_toggle(|_| Message::ToggleSniffing)
+                    .style(theme::tn_toggler_style),
+                "Определяет реальные домены из HTTP/TLS/QUIC трафика для точной работы правил маршрутизации.",
+                self.fs_meta(),
+            ),
         ]
         .spacing(16)
         .align_y(Alignment::Center);
 
         if has_adblock_rule {
-            toggles = toggles.push(
+            toggles = toggles.push(tip(
+                self.show_tooltips,
                 toggler(self.opt_adblock)
                     .label("AdBlock")
                     .on_toggle(|_| Message::ToggleAdblock)
                     .style(theme::tn_toggler_style),
-            );
+                "Активирует правила блокировки рекламы и трекеров (geosite:category-ads-all).",
+                self.fs_meta(),
+            ));
         }
         if supports_mux {
-            toggles = toggles.push(
+            toggles = toggles.push(tip(
+                self.show_tooltips,
                 toggler(self.opt_mux)
                     .label("Mux")
                     .on_toggle(|_| Message::ToggleMux)
                     .style(theme::tn_toggler_style),
-            );
+                "Мультиплексирование: объединяет несколько TCP-соединений в один поток VLESS/VMess (settings.multiplex).",
+                self.fs_meta(),
+            ));
         }
-        toggles = toggles.push(
+        toggles = toggles.push(tip(
+            self.show_tooltips,
             button(icons::icon(
                 IconKind::Eye {
                     crossed: self.node_card_hidden,
@@ -2915,7 +2951,9 @@ impl AnimeShieldApp {
             .padding(Padding::from([4, 6]))
             .style(theme::nav_btn_style(false, 6.0))
             .on_press(Message::ToggleNodeCard),
-        );
+            "Показать или скрыть карточку выбранного сервера.",
+            self.fs_meta(),
+        ));
 
         let sidebar_w = self.sidebar_width();
         let content_w = self.window_size.width - sidebar_w - 68.0;
@@ -2991,27 +3029,37 @@ impl AnimeShieldApp {
 
     fn view_routing_pane(&self, _alpha: f32) -> Element<'_, Message> {
         let right_btns = row![
-            button(
-                text(format!("DNS: {}", self.domain_strategy.as_xray_str()))
-                    .font(MONO)
-                    .size(self.fs_meta())
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .padding(Padding::from([5, 9]))
-            .style(theme::subtle_btn_style(false, 6.0))
-            .on_press(Message::CycleDomainStrategy),
-            button(
-                text(format!("Final: {}", self.default_outbound.label()))
-                    .font(MONO)
-                    .size(self.fs_meta())
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .padding(Padding::from([5, 9]))
-            .style(theme::accent_btn_style(
-                if self.default_outbound == RuleAction::Direct { GREEN } else { BLUE },
-                6.0,
-            ))
-            .on_press(Message::CycleDefaultOutbound),
+            tip(
+                self.show_tooltips,
+                button(
+                    text(format!("DNS: {}", self.domain_strategy.as_xray_str()))
+                        .font(MONO)
+                        .size(self.fs_meta())
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .padding(Padding::from([5, 9]))
+                .style(theme::subtle_btn_style(false, 6.0))
+                .on_press(Message::CycleDomainStrategy),
+                "Стратегия DNS для маршрутизации: AsIs (только домен), IPIfNonMatch (резолвить если домен не совпал), IPOnDemand (резолвить всегда).",
+                self.fs_meta(),
+            ),
+            tip(
+                self.show_tooltips,
+                button(
+                    text(format!("Final: {}", self.default_outbound.label()))
+                        .font(MONO)
+                        .size(self.fs_meta())
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .padding(Padding::from([5, 9]))
+                .style(theme::accent_btn_style(
+                    if self.default_outbound == RuleAction::Direct { GREEN } else { BLUE },
+                    6.0,
+                ))
+                .on_press(Message::CycleDefaultOutbound),
+                "Куда отправлять трафик, не попавший ни под одно правило: PROXY или DIRECT.",
+                self.fs_meta(),
+            ),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -3226,6 +3274,7 @@ impl AnimeShieldApp {
                 setting_toggle_s(self.fs_body(), "Автопереподключение", self.auto_reconnect, Message::ToggleAutoReconnect),
                 setting_toggle_s(self.fs_body(), "Автопинг при запуске", self.auto_ping_on_start, Message::ToggleAutoPing),
                 setting_toggle_s(self.fs_body(), "Показывать эмодзи в именах", self.show_emojis, Message::ToggleShowEmojis),
+                setting_toggle_s(self.fs_body(), "Показывать подсказки (тултипы)", self.show_tooltips, Message::ToggleTooltips),
                 setting_toggle_s(self.fs_body(), "Скрывать IP (в т.ч. в логах)", self.hide_ips, Message::ToggleHideIps),
                 row![
                     text("Пороги пинга (мс):").size(self.fs_body()).color(FG_DIM),
@@ -3303,9 +3352,19 @@ impl AnimeShieldApp {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                setting_toggle_s(self.fs_body(), "Allow LAN (0.0.0.0)", self.allow_lan, |_| Message::ToggleAllowLan),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "Allow LAN (0.0.0.0)", self.allow_lan, |_| Message::ToggleAllowLan),
+                    "Разрешает подключаться к локальным портам SOCKS/HTTP другим устройствам в локальной сети.",
+                    self.fs_meta(),
+                ),
                 row![
-                    text("Log level / uTLS").size(self.fs_body()).color(FG_DIM),
+                    tip(
+                        self.show_tooltips,
+                        text("Log level / uTLS").size(self.fs_body()).color(FG_DIM),
+                        "Уровень подробности логов Xray и отпечаток TLS-клиента (uTLS fingerprint) для маскировки под браузер.",
+                        self.fs_meta(),
+                    ),
                     Space::new().width(Length::Fill),
                     button(text(self.xray_log_level.as_xray_str()).font(MONO).size(self.fs_meta()))
                         .padding(Padding::from([4, 9]))
@@ -3331,7 +3390,12 @@ impl AnimeShieldApp {
                 ]
                 .align_y(Alignment::Center),
                 row![
-                    text("TUN MTU / имя").size(self.fs_body()).color(FG_DIM),
+                    tip(
+                        self.show_tooltips,
+                        text("TUN MTU / имя").size(self.fs_body()).color(FG_DIM),
+                        "Максимальный размер пакета (1280–9000) и имя виртуального сетевого интерфейса для TUN-режима.",
+                        self.fs_meta(),
+                    ),
                     Space::new().width(Length::Fill),
                     text_input("1500", &self.tun_mtu_input)
                         .on_input(Message::TunMtuChanged)
@@ -3350,24 +3414,54 @@ impl AnimeShieldApp {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                setting_toggle_s(self.fs_body(), "FakeDNS (TUN)", self.setting_fakedns, |_| Message::ToggleFakedns),
-                setting_toggle_s(self.fs_body(), "IPv6 в TUN", self.setting_ipv6, |_| Message::ToggleIpv6),
-                setting_toggle_s(self.fs_body(), "Отправлять HWID в подписку", self.send_hwid, |_| Message::ToggleSendHwid),
-                setting_toggle_s(self.fs_body(), "Sniffing routeOnly", self.sniffing_route_only, |_| Message::ToggleSniffingRouteOnly),
-                setting_toggle_s(self.fs_body(), "Kill Switch", self.setting_kill_switch, |_| Message::ToggleKillSwitch),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "FakeDNS (TUN)", self.setting_fakedns, |_| Message::ToggleFakedns),
+                    "Мгновенно выдаёт локальные фейковые IP (198.18.0.0/15), а реальный DNS резолвится на стороне сервера.",
+                    self.fs_meta(),
+                ),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "IPv6 в TUN", self.setting_ipv6, |_| Message::ToggleIpv6),
+                    "Включает IPv6-маршрутизацию и FakeDNS-пул 2001:2::/48 в TUN. Выключите, если сеть плохо работает с IPv6.",
+                    self.fs_meta(),
+                ),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "Отправлять HWID в подписку", self.send_hwid, |_| Message::ToggleSendHwid),
+                    "Передаёт анонимный хэш устройства (x-hwid) провайдерам подписок с привязкой к устройству.",
+                    self.fs_meta(),
+                ),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "Sniffing routeOnly", self.sniffing_route_only, |_| Message::ToggleSniffingRouteOnly),
+                    "Использовать найденный домен только для выбора маршрута, не подменяя адрес назначения в соединении.",
+                    self.fs_meta(),
+                ),
+                tip(
+                    self.show_tooltips,
+                    setting_toggle_s(self.fs_body(), "Kill Switch", self.setting_kill_switch, |_| Message::ToggleKillSwitch),
+                    "Блокирует прямой выход в интернет при обрыве или режиме Final: DIRECT.",
+                    self.fs_meta(),
+                ),
             ]
             .spacing(10);
         let core_card = if self.current_node().is_some_and(Node::supports_mux) {
             core_card.push(
-                row![
-                    text(format!("Mux concurrency: {}", self.mux_concurrency)).size(self.fs_body()).color(FG_DIM),
-                    Space::new().width(Length::Fill),
-                    slider(1.0..=64.0, self.mux_concurrency as f32, Message::MuxConcurrencyChanged)
-                        .on_release(Message::MuxConcurrencyRelease)
-                        .width(Length::Fixed(160.0))
-                        .style(theme::tn_slider_style),
-                ]
-                .align_y(Alignment::Center),
+                tip(
+                    self.show_tooltips,
+                    row![
+                        text(format!("Mux concurrency: {}", self.mux_concurrency)).size(self.fs_body()).color(FG_DIM),
+                        Space::new().width(Length::Fill),
+                        slider(1.0..=64.0, self.mux_concurrency as f32, Message::MuxConcurrencyChanged)
+                            .on_release(Message::MuxConcurrencyRelease)
+                            .width(Length::Fixed(160.0))
+                            .style(theme::tn_slider_style),
+                    ]
+                    .align_y(Alignment::Center),
+                    "Максимум параллельных потоков внутри одного мультиплексированного соединения (1–64).",
+                    self.fs_meta(),
+                ),
             )
         } else {
             core_card

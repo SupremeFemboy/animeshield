@@ -97,6 +97,24 @@ pub fn modal_backdrop_style(_t: &Theme) -> container::Style {
     }
 }
 
+pub fn tooltip_style(_t: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(with_alpha(BG_DARK, 0.94))),
+        border: Border {
+            color: border_strong(),
+            width: 1.0,
+            radius: Radius::from(7.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
+        text_color: Some(FG),
+        ..Default::default()
+    }
+}
+
 pub fn toast_style(_t: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(with_alpha(BG_HIGHLIGHT, 0.95))),
@@ -386,7 +404,7 @@ pub fn tn_pick_list_style(
         text_color: FG,
         placeholder_color: COMMENT,
         handle_color: FG_DIM,
-        background: Background::Color(with_alpha(BG_DARK, 0.85)),
+        background: Background::Color(Color::TRANSPARENT),
         border: Border {
             color: if opened {
                 BLUE

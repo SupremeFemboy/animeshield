@@ -9,6 +9,7 @@ mod model;
 mod storage;
 mod theme;
 mod themes;
+mod tooltip;
 mod tray;
 mod xray;
 

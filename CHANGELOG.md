@@ -13,7 +13,11 @@ All notable changes to AnimeShield are documented in this file.
 - **Case-insensitive `geoip:private` FakeDNS protection (`xray.rs`):** Match `geoip:private` with `eq_ignore_ascii_case` so FakeDNS pool IPs (`198.18.0.0/15`, `2001:2::/48`) are always routed to `proxy` before `geoip:private -> direct`.
 - **Direct DNS resolution for `direct_domains` (`xray.rs`):** Tag the `direct_domains` DNS server entry as `dns-direct` and route `inboundTag: ["dns-direct"]` to `direct`, so direct domains resolve even when the proxy server is slow or unreachable.
 
+### Added
+- **Delayed hover tooltips (`tooltip.rs`, `app.rs`, `storage.rs`, `theme.rs`):** Added a custom `StillTooltip` widget that appears after **1.3 s of cursor stillness** (resetting on movement/click/scroll) for non-obvious parameters (`TUN`/`System Proxy`/`Manual`, `Sniffing`, `AdBlock`, `Mux`, `DNS`, `Final`, `Allow LAN`, `Log level / uTLS`, `TUN MTU / имя`, `FakeDNS`, `IPv6`, `HWID`, `Sniffing routeOnly`, `Kill Switch`, `Mux concurrency`, and hide node card). Added a **`Показывать подсказки (тултипы)`** toggle in **Settings → Общие** (`show_tooltips` in `settings.cfg`).
+
 ### Changed
+- **Transparent group selector (`theme.rs`):** Switched `tn_pick_list_style` (`«Все группы»`) background to `Color::TRANSPARENT` so the frosted sidebar panel itself shows through.
 - **Auto-reconnect limit (`daemon.rs`):** Reduced maximum automatic reconnection attempts from `5` to `2` (stopping after 2 failed attempts instead of retrying 5 times).
 - **Lock connect button position (`app.rs`, `storage.rs`):** Added a `Закрепить` / `Закреплена` toggle button in **Settings → Кнопка подключения** (persisted as `orb_locked` in `settings.cfg`) that prevents accidental drag-repositioning when holding the connect button.
 - **Prefer `jq` over `python3` in TUN helper (`xray.rs`, `PKGBUILD`, `.github/workflows/build.yml`):** Check `jq` first for faster, lighter JSON validation (with `python3` as fallback); updated `PKGBUILD` `optdepends` and `.deb`/`.rpm` `Recommends` to list `jq`.

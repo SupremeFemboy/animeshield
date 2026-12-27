@@ -29,6 +29,7 @@ Key architectural pattern: **headless daemon + on-demand GUI**.
     ├── app.rs           # AnimeShieldApp: Elm-style boot/update/view/subscription, panes, modals, worker threads, wallpaper decoding
     ├── glass.rs         # Custom iced Widget (GlassPanel) rendering clipped blurred wallpaper slice + translucent card/glow
     ├── marquee.rs       # Custom iced Widget (MarqueeText) for smooth horizontal scrolling of long node names/protocols
+├── tooltip.rs       # Custom iced Widget (StillTooltip) showing tooltips after 1.3s of cursor stillness
     ├── icons.rs         # Cached Canvas vector icons & country flags (IconKind, FlagKind)
     ├── icon.rs          # Procedural SDF window (RGBA) & tray (ARGB) icons
     ├── theme.rs         # Tokyo Night color palette & iced widget style functions

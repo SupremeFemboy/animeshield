@@ -133,6 +133,7 @@ pub struct PersistedState {
     pub hidden_node_ids: Vec<String>,
     pub show_hidden_nodes: bool,
     pub show_emojis: bool,
+    pub show_tooltips: bool,
     pub hide_ips: bool,
     pub setting_fakedns: bool,
     pub setting_ipv6: bool,
@@ -193,6 +194,7 @@ impl Default for PersistedState {
             hidden_node_ids: Vec::new(),
             show_hidden_nodes: false,
             show_emojis: true,
+            show_tooltips: true,
             hide_ips: false,
             setting_fakedns: true,
             setting_ipv6: true,
@@ -825,6 +827,7 @@ pub fn save_state(state: &PersistedState) {
          hidden_node_ids={hidden_ids}\n\
          show_hidden_nodes={}\n\
          show_emojis={}\n\
+         show_tooltips={}\n\
          hide_ips={}\n\
          setting_fakedns={}\n\
          setting_ipv6={}\n\
@@ -869,6 +872,7 @@ pub fn save_state(state: &PersistedState) {
         state.ping_red_ms,
         state.show_hidden_nodes,
         state.show_emojis,
+        state.show_tooltips,
         state.hide_ips,
         state.setting_fakedns,
         state.setting_ipv6,
@@ -1086,6 +1090,11 @@ pub fn load_state() -> PersistedState {
                     state.show_emojis = b;
                 }
             }
+            "show_tooltips" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    state.show_tooltips = b;
+                }
+            }
             "hide_ips" => {
                 if let Ok(b) = v.parse::<bool>() {
                     state.hide_ips = b;
@@ -1290,6 +1299,7 @@ mod tests {
             hidden_node_ids: vec!["sg".into(), "us".into()],
             show_hidden_nodes: true,
             show_emojis: false,
+            show_tooltips: false,
             hide_ips: true,
             setting_fakedns: true,
             setting_ipv6: false,
@@ -1353,6 +1363,7 @@ mod tests {
         assert_eq!(loaded.hidden_node_ids, vec!["sg".to_string(), "us".to_string()]);
         assert!(loaded.show_hidden_nodes);
         assert!(!loaded.show_emojis);
+        assert!(!loaded.show_tooltips);
         assert!(loaded.hide_ips);
         assert!(!loaded.setting_ipv6);
         assert!(loaded.send_hwid);
