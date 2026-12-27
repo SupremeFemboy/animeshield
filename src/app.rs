@@ -82,6 +82,8 @@ pub enum Message {
     Tick,
     SnapshotFetched(Option<DaemonSnapshot>),
     MarqueeTick,
+    NodeHoverEnter(String),
+    NodeHoverExit(String),
     KeyEvent(keyboard::Key),
     FileDropped(PathBuf),
     WindowResized(Size),
@@ -353,6 +355,7 @@ pub struct AnimeShieldApp {
     tun_name_dirty: bool,
     marquee_started_at: Instant,
     marquee_phase: f32,
+    hovered_node_id: Option<String>,
 }
 
 impl AnimeShieldApp {
@@ -540,6 +543,7 @@ impl AnimeShieldApp {
             tun_name_dirty: false,
             marquee_started_at: Instant::now(),
             marquee_phase: 0.0,
+            hovered_node_id: None,
         };
 
         let _ = app.sync_from_daemon();
@@ -620,21 +624,13 @@ impl AnimeShieldApp {
         if self.sidebar_collapsed {
             return false;
         }
-        let group_filter = self.selected_group.as_deref();
-        self.nodes.iter().any(|n| {
-            if let Some(g) = group_filter
-                && n.group != g
-            {
-                return false;
-            }
-            if n.name.chars().count() <= 14 && n.proto.chars().count() <= 16 {
-                return false;
-            }
-            if !self.show_hidden_nodes && self.hidden_node_ids.iter().any(|id| id == &n.id) {
-                return false;
-            }
-            true
-        })
+        let Some(hovered_id) = self.hovered_node_id.as_deref() else {
+            return false;
+        };
+        let Some(n) = self.nodes.iter().find(|n| n.id == hovered_id) else {
+            return false;
+        };
+        n.name.chars().count() > 14 || n.proto.chars().count() > 16
     }
 
     fn glass_ctx(&self) -> GlassCtx {
@@ -1088,6 +1084,19 @@ impl AnimeShieldApp {
             }
             Message::MarqueeTick => {
                 self.marquee_phase = self.marquee_started_at.elapsed().as_secs_f32();
+            }
+            Message::NodeHoverEnter(id) => {
+                if self.hovered_node_id.as_deref() != Some(id.as_str()) {
+                    self.hovered_node_id = Some(id);
+                    self.marquee_started_at = Instant::now();
+                    self.marquee_phase = 0.0;
+                }
+            }
+            Message::NodeHoverExit(id) => {
+                if self.hovered_node_id.as_deref() == Some(id.as_str()) {
+                    self.hovered_node_id = None;
+                    self.marquee_phase = 0.0;
+                }
             }
             Message::KeyEvent(keyboard::Key::Named(keyboard::key::Named::Escape)) => {
                 if self.rule_modal_open {
@@ -2595,39 +2604,46 @@ impl AnimeShieldApp {
                         GREEN
                     };
 
+                    let is_hovered = self.hovered_node_id.as_deref() == Some(n.id.as_str());
                     let name_text = self.display_node_name(&n.name);
-                    let node_btn = button(
-                        row![
-                            icons::flag(&n.flag, 18.0, 12.0),
-                            container(
-                                column![
-                                    MarqueeText::new(
-                                        name_text,
-                                        self.fs_body(),
-                                        if is_hidden { COMMENT } else if is_sel { FG } else { FG_DIM },
-                                        self.marquee_phase,
-                                    ),
-                                    MarqueeText::new(
-                                        n.proto.clone(),
-                                        self.fs_meta(),
-                                        FG_MUTED,
-                                        self.marquee_phase,
-                                    )
-                                    .font(MONO),
-                                ]
-                                .spacing(1),
-                            )
-                            .width(Length::Fill)
-                            .clip(true),
-                            text(ping_text).font(MONO).size(self.fs_meta()).color(ping_col),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
+                    let node_btn = mouse_area(
+                        button(
+                            row![
+                                icons::flag(&n.flag, 18.0, 12.0),
+                                container(
+                                    column![
+                                        MarqueeText::new(
+                                            name_text,
+                                            self.fs_body(),
+                                            if is_hidden { COMMENT } else if is_sel { FG } else { FG_DIM },
+                                            self.marquee_phase,
+                                        )
+                                        .active(is_hovered),
+                                        MarqueeText::new(
+                                            n.proto.clone(),
+                                            self.fs_meta(),
+                                            FG_MUTED,
+                                            self.marquee_phase,
+                                        )
+                                        .font(MONO)
+                                        .active(is_hovered),
+                                    ]
+                                    .spacing(1),
+                                )
+                                .width(Length::Fill)
+                                .clip(true),
+                                text(ping_text).font(MONO).size(self.fs_meta()).color(ping_col),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([7, 8]))
+                        .style(theme::node_row_style(is_sel, 8.0))
+                        .on_press(Message::SelectNode(n.id.clone())),
                     )
-                    .width(Length::Fill)
-                    .padding(Padding::from([7, 8]))
-                    .style(theme::node_row_style(is_sel, 8.0))
-                    .on_press(Message::SelectNode(n.id.clone()));
+                    .on_enter(Message::NodeHoverEnter(n.id.clone()))
+                    .on_exit(Message::NodeHoverExit(n.id.clone()));
 
                     let eye_btn = button(icons::icon(
                         IconKind::Eye { crossed: is_hidden },

@@ -8,7 +8,7 @@ use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Size, Theme};
 
 const GAP_PX: f32 = 34.0;
 const SPEED_PX_PER_SEC: f32 = 28.0;
-const PAUSE_SECS: f32 = 1.4;
+const PAUSE_SECS: f32 = 0.6;
 
 pub struct MarqueeText {
     content: String,
@@ -17,6 +17,7 @@ pub struct MarqueeText {
     font: Font,
     color: Color,
     phase_secs: f32,
+    active: bool,
 }
 
 #[derive(Default)]
@@ -27,6 +28,8 @@ struct MarqueeState {
     paragraph: Option<<iced::Renderer as text::Renderer>::Paragraph>,
     text_width: f32,
     text_height: f32,
+    ellipsis_width_bits: u32,
+    ellipsis_paragraph: Option<<iced::Renderer as text::Renderer>::Paragraph>,
 }
 
 impl MarqueeText {
@@ -38,6 +41,7 @@ impl MarqueeText {
             font: Font::DEFAULT,
             color,
             phase_secs,
+            active: false,
         }
     }
 
@@ -46,9 +50,15 @@ impl MarqueeText {
         self
     }
 
-    fn make_text(&self) -> Text<&str, Font> {
+    /// When `true`, overflowing text scrolls horizontally; otherwise it is truncated with `…`.
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    fn make_text<'a>(&'a self, content: &'a str) -> Text<&'a str, Font> {
         Text {
-            content: &self.content,
+            content,
             bounds: Size::new(f32::INFINITY, f32::INFINITY),
             size: Pixels(self.size),
             line_height: self.line_height,
@@ -58,6 +68,42 @@ impl MarqueeText {
             shaping: Shaping::Advanced,
             wrapping: Wrapping::None,
         }
+    }
+
+    fn build_ellipsis(
+        &self,
+        max_width: f32,
+    ) -> <iced::Renderer as text::Renderer>::Paragraph {
+        let char_indices: Vec<usize> = self.content.char_indices().map(|(i, _)| i).collect();
+        if char_indices.is_empty() || max_width <= 0.0 {
+            return <iced::Renderer as text::Renderer>::Paragraph::with_text(self.make_text("…"));
+        }
+        let mut lo = 0usize;
+        let mut hi = char_indices.len();
+        let mut best: Option<<iced::Renderer as text::Renderer>::Paragraph> = None;
+        let mut buf = String::with_capacity(self.content.len() + '…'.len_utf8());
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            buf.clear();
+            if mid < char_indices.len() {
+                buf.push_str(&self.content[..char_indices[mid]]);
+            } else {
+                buf.push_str(&self.content);
+            }
+            buf.push('…');
+            let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(self.make_text(&buf));
+            if p.min_bounds().width <= max_width {
+                best = Some(p);
+                lo = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        best.unwrap_or_else(|| {
+            <iced::Renderer as text::Renderer>::Paragraph::with_text(self.make_text("…"))
+        })
     }
 }
 
@@ -82,12 +128,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
     ) -> layout::Node {
         let state = tree.state.downcast_mut::<MarqueeState>();
         let size_bits = self.size.to_bits();
-        if state.cached_content != self.content
+        let content_changed = state.cached_content != self.content
             || state.cached_size_bits != size_bits
             || state.cached_font != self.font
-            || state.paragraph.is_none()
-        {
-            let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(self.make_text());
+            || state.paragraph.is_none();
+        if content_changed {
+            let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(
+                self.make_text(&self.content),
+            );
             let min_b = p.min_bounds();
             state.cached_content.clone_from(&self.content);
             state.cached_size_bits = size_bits;
@@ -97,6 +145,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
                 .height
                 .max(self.line_height.to_absolute(Pixels(self.size)).0);
             state.paragraph = Some(p);
+            state.ellipsis_paragraph = None;
         }
 
         let max_w = limits.max().width;
@@ -105,7 +154,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
         } else {
             state.text_width
         };
-        let height = limits.resolve(Length::Fill, Length::Shrink, Size::new(width, state.text_height)).height;
+        let overflow = state.text_width - width;
+        if overflow > 1.0 && !self.active {
+            let width_bits = width.to_bits();
+            if state.ellipsis_paragraph.is_none() || state.ellipsis_width_bits != width_bits {
+                state.ellipsis_paragraph = Some(self.build_ellipsis(width));
+                state.ellipsis_width_bits = width_bits;
+            }
+        }
+        let height = limits
+            .resolve(
+                Length::Fill,
+                Length::Shrink,
+                Size::new(width, state.text_height),
+            )
+            .height;
         layout::Node::new(Size::new(width, height))
     }
 
@@ -134,6 +197,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             text::Renderer::fill_paragraph(
                 renderer,
                 paragraph,
+                Point::new(bounds.x, center_y),
+                self.color,
+                clip,
+            );
+            return;
+        }
+
+        if !self.active {
+            let ell = state.ellipsis_paragraph.as_ref().unwrap_or(paragraph);
+            text::Renderer::fill_paragraph(
+                renderer,
+                ell,
                 Point::new(bounds.x, center_y),
                 self.color,
                 clip,

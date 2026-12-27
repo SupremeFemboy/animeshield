@@ -21,7 +21,7 @@ All notable changes to AnimeShield are documented in this file.
 - **Performance & footprint optimizations (`i18n.rs`, `marquee.rs`, `tooltip.rs`, `app.rs`, `Cargo.toml`):**
   - Made `i18n::tr()` lock-free and zero-allocation by returning `&'static str` from pre-merged locale maps behind an `AtomicPtr` (eliminates 100+ `RwLock::read()` + `String::clone()` calls per frame).
   - Cached the shaped `Paragraph` in `MarqueeText` state and used `fill_paragraph` instead of cloning strings and re-shaping text twice per frame.
-  - Filtered `has_long_visible_node()` by the active `selected_group` so long nodes in other groups do not trigger the 30 FPS `MarqueeTick` timer.
+  - Hover-only marquee scrolling (`marquee.rs`, `app.rs`): long node names and protocols now truncate with `…` when idle and scroll only while hovered, eliminating idle 30 FPS `MarqueeTick` wakeups.
   - Built `StillTooltip` popup widget trees lazily only when open (zero `container`/`text` allocation on idle frames).
   - Raised idle daemon polling interval from `500 ms` to `1000 ms` (keeping `80 ms` while connecting).
   - Avoided a redundant `to_rgba8()` copy in `decode_to_bg_cache()` for images already decoded as `RgbaImage`.
