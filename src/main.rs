@@ -2,6 +2,7 @@ mod app;
 mod crypto;
 mod daemon;
 mod glass;
+mod i18n;
 mod icon;
 mod icons;
 mod marquee;

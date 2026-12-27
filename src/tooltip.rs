@@ -19,13 +19,13 @@ const STILL_MOVE_SQ: f32 = 4.0; // 2 px jitter tolerance
 pub fn tip<'a, M: 'a>(
     enabled: bool,
     content: impl Into<Element<'a, M>>,
-    label: &'static str,
+    label: impl Into<String>,
     font_size: f32,
 ) -> Element<'a, M> {
     if !enabled {
         return content.into();
     }
-    let popup = container(text(label).size(font_size).color(FG))
+    let popup = container(text(label.into()).size(font_size).color(FG))
         .padding(Padding::from([6, 10]))
         .max_width(300.0)
         .style(theme::tooltip_style);

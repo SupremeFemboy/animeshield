@@ -13,6 +13,7 @@ use iced::{
 
 use crate::daemon::{self, DaemonCmd, DaemonResp, DaemonSnapshot};
 use crate::glass::{GlassCtx, GlassPanel};
+use crate::i18n;
 use crate::icons::{self, IconKind};
 use crate::marquee::MarqueeText;
 use crate::model::{
@@ -153,6 +154,7 @@ pub enum Message {
     ToggleAutoPing(bool),
     ToggleShowEmojis(bool),
     ToggleTooltips(bool),
+    SelectLanguage(String),
     ToggleHideIps(bool),
     ToggleSidebar,
     SidebarAnimTick,
@@ -229,6 +231,7 @@ pub struct AnimeShieldApp {
     show_hidden_nodes: bool,
     show_emojis: bool,
     show_tooltips: bool,
+    language: Option<String>,
     hide_ips: bool,
     ip_joke_idx: usize,
     sni_joke_idx: usize,
@@ -355,6 +358,7 @@ pub struct AnimeShieldApp {
 impl AnimeShieldApp {
     pub fn boot() -> (Self, Task<Message>) {
         let saved = storage::load_state();
+        i18n::init(saved.language.as_deref());
         let nodes = storage::load_custom_nodes();
         let selected_id = if nodes.iter().any(|n| n.id == saved.selected_id) {
             saved.selected_id.clone()
@@ -397,6 +401,7 @@ impl AnimeShieldApp {
             show_hidden_nodes: saved.show_hidden_nodes,
             show_emojis: saved.show_emojis,
             show_tooltips: saved.show_tooltips,
+            language: saved.language.clone(),
             hide_ips: saved.hide_ips,
             ip_joke_idx: 0,
             sni_joke_idx: 0,
@@ -686,6 +691,7 @@ impl AnimeShieldApp {
             show_hidden_nodes: self.show_hidden_nodes,
             show_emojis: self.show_emojis,
             show_tooltips: self.show_tooltips,
+            language: self.language.clone(),
             hide_ips: self.hide_ips,
             setting_fakedns: self.setting_fakedns,
             setting_ipv6: self.setting_ipv6,
@@ -1558,6 +1564,20 @@ impl AnimeShieldApp {
                 self.show_tooltips = v;
                 self.persist_visual_only();
             }
+            Message::SelectLanguage(label) => {
+                let auto_label = i18n::tr("common.auto");
+                let code = if label == auto_label {
+                    None
+                } else {
+                    i18n::available_locales()
+                        .into_iter()
+                        .find(|l| format!("{} ({})", l.name, l.code) == label)
+                        .map(|l| l.code)
+                };
+                i18n::set_language(code.as_deref());
+                self.language = code;
+                self.persist_visual_only();
+            }
             Message::ToggleHideIps(v) => {
                 self.hide_ips = v;
                 if v {
@@ -2408,10 +2428,10 @@ impl AnimeShieldApp {
 
     fn view_titlebar(&self, _alpha: f32) -> Element<'_, Message> {
         let tabs = [
-            (Pane::Tunnel, "Туннель"),
-            (Pane::Routing, "Маршруты"),
-            (Pane::Logs, "Логи"),
-            (Pane::Settings, "Настройки"),
+            (Pane::Tunnel, i18n::tr("nav.tunnel")),
+            (Pane::Routing, i18n::tr("nav.routing")),
+            (Pane::Logs, i18n::tr("nav.logs")),
+            (Pane::Settings, i18n::tr("nav.settings")),
         ];
         let nav: Row<'_, Message> = tabs.into_iter().fold(row![].spacing(4), |r, (p, label)| {
             r.push(
@@ -2527,9 +2547,9 @@ impl AnimeShieldApp {
         let mut list_col: Column<'_, Message> = column![].spacing(3);
         if grouped.is_empty() {
             let empty_msg = if self.nodes.is_empty() {
-                "Нет узлов.\nНажмите +, чтобы добавить подписку или ссылку"
+                i18n::tr("sidebar.empty_nodes")
             } else {
-                "Узлы не найдены"
+                i18n::tr("sidebar.no_nodes_found")
             };
             list_col = list_col.push(
                 container(
@@ -2693,7 +2713,7 @@ impl AnimeShieldApp {
             let traffic_text = match (self.used_gb, self.total_gb) {
                 (Some(u), Some(t)) if t > 0.0 => format!("{u:.1} / {t:.1} GB"),
                 (Some(u), _) => format!("{u:.1} GB / ∞"),
-                _ => "Подписка".into(),
+                _ => i18n::tr("sidebar.subscription"),
             };
             let foot = row![
                 column![
@@ -2743,9 +2763,9 @@ impl AnimeShieldApp {
 
     fn view_tunnel_pane(&self, alpha: f32) -> Element<'_, Message> {
         let (orb_col, status_label, is_active) = match self.conn_state {
-            ConnectionState::Idle => (BLUE, "Отключено", false),
-            ConnectionState::Connecting => (YELLOW, "Подключение...", true),
-            ConnectionState::Connected => (GREEN, "Подключено", true),
+            ConnectionState::Idle => (BLUE, i18n::tr("tunnel.status_idle"), false),
+            ConnectionState::Connecting => (YELLOW, i18n::tr("tunnel.status_connecting"), true),
+            ConnectionState::Connected => (GREEN, i18n::tr("tunnel.status_connected"), true),
         };
         let h = self.session_secs / 3600;
         let m = (self.session_secs % 3600) / 60;
@@ -2757,9 +2777,9 @@ impl AnimeShieldApp {
             .dimensions((self.orb_size * self.monitor_scale).round());
         let power_icon_sz = (orb_h * 0.26).clamp(18.0, 34.0).round();
         let orb_label = match self.conn_state {
-            ConnectionState::Idle => "Подключить",
-            ConnectionState::Connecting => "Остановить",
-            ConnectionState::Connected => "Отключить",
+            ConnectionState::Idle => i18n::tr("tunnel.connect"),
+            ConnectionState::Connecting => i18n::tr("tunnel.connecting"),
+            ConnectionState::Connected => i18n::tr("tunnel.disconnect"),
         };
         let orb_inner: Element<'_, Message> = if self.orb_shape.is_wide() {
             row![
@@ -2867,7 +2887,7 @@ impl AnimeShieldApp {
             )
             .into()
         } else {
-            container(text("Выберите узел").size(self.fs_section()).color(FG_MUTED))
+            container(text(i18n::tr("tunnel.select_node")).size(self.fs_section()).color(FG_MUTED))
                 .padding(14)
                 .width(Length::Fill)
                 .style(theme::glass_card_style(alpha, 10.0))
@@ -2878,19 +2898,19 @@ impl AnimeShieldApp {
             tip(
                 self.show_tooltips,
                 mode_btn_s(self.fs_body(), TunnelMode::Tun.label(), self.tunnel_mode == TunnelMode::Tun, Message::SetTunnelMode(TunnelMode::Tun)),
-                "Системный TUN-интерфейс (перехватывает весь трафик ПК, включая игры и терминал; нужны права polkit).",
+                i18n::tr("tip.tun"),
                 self.fs_meta(),
             ),
             tip(
                 self.show_tooltips,
                 mode_btn_s(self.fs_body(), TunnelMode::SystemProxy.label(), self.tunnel_mode == TunnelMode::SystemProxy, Message::SetTunnelMode(TunnelMode::SystemProxy)),
-                "Настраивает системный прокси GNOME (gsettings) без прав суперпользователя.",
+                i18n::tr("tip.system_proxy"),
                 self.fs_meta(),
             ),
             tip(
                 self.show_tooltips,
                 mode_btn_s(self.fs_body(), TunnelMode::Manual.label(), self.tunnel_mode == TunnelMode::Manual, Message::SetTunnelMode(TunnelMode::Manual)),
-                "Открывает локальные порты SOCKS5 и HTTP без изменения системных настроек.",
+                i18n::tr("tip.manual"),
                 self.fs_meta(),
             ),
         ]
@@ -2910,7 +2930,7 @@ impl AnimeShieldApp {
                     .label("Sniffing")
                     .on_toggle(|_| Message::ToggleSniffing)
                     .style(theme::tn_toggler_style),
-                "Определяет реальные домены из HTTP/TLS/QUIC трафика для точной работы правил маршрутизации.",
+                i18n::tr("tip.sniffing"),
                 self.fs_meta(),
             ),
         ]
@@ -2924,7 +2944,7 @@ impl AnimeShieldApp {
                     .label("AdBlock")
                     .on_toggle(|_| Message::ToggleAdblock)
                     .style(theme::tn_toggler_style),
-                "Активирует правила блокировки рекламы и трекеров (geosite:category-ads-all).",
+                i18n::tr("tip.adblock"),
                 self.fs_meta(),
             ));
         }
@@ -2935,7 +2955,7 @@ impl AnimeShieldApp {
                     .label("Mux")
                     .on_toggle(|_| Message::ToggleMux)
                     .style(theme::tn_toggler_style),
-                "Мультиплексирование: объединяет несколько TCP-соединений в один поток VLESS/VMess (settings.multiplex).",
+                i18n::tr("tip.mux"),
                 self.fs_meta(),
             ));
         }
@@ -2951,7 +2971,7 @@ impl AnimeShieldApp {
             .padding(Padding::from([4, 6]))
             .style(theme::nav_btn_style(false, 6.0))
             .on_press(Message::ToggleNodeCard),
-            "Показать или скрыть карточку выбранного сервера.",
+            i18n::tr("tip.node_card_eye"),
             self.fs_meta(),
         ));
 
@@ -2991,7 +3011,7 @@ impl AnimeShieldApp {
         }
 
         let mut pane_col = column![
-            row![outlined_title("Туннель", self.fs_title(), FG)]
+            row![outlined_title(i18n::tr("tunnel.title"), self.fs_title(), FG)]
                 .align_y(Alignment::Center),
             orb_area,
         ]
@@ -3040,7 +3060,7 @@ impl AnimeShieldApp {
                 .padding(Padding::from([5, 9]))
                 .style(theme::subtle_btn_style(false, 6.0))
                 .on_press(Message::CycleDomainStrategy),
-                "Стратегия DNS для маршрутизации: AsIs (только домен), IPIfNonMatch (резолвить если домен не совпал), IPOnDemand (резолвить всегда).",
+                i18n::tr("tip.dns_strategy"),
                 self.fs_meta(),
             ),
             tip(
@@ -3057,7 +3077,7 @@ impl AnimeShieldApp {
                     6.0,
                 ))
                 .on_press(Message::CycleDefaultOutbound),
-                "Куда отправлять трафик, не попавший ни под одно правило: PROXY или DIRECT.",
+                i18n::tr("tip.final_outbound"),
                 self.fs_meta(),
             ),
         ]
@@ -3132,10 +3152,10 @@ impl AnimeShieldApp {
             container(
                 row![
                     text_input(
-                        if cfg!(target_os = "windows") {
-                            "Быстрое правило: domain, process:firefox.exe, geoip:ru, port:443"
+                        &if cfg!(target_os = "windows") {
+                            i18n::tr("routing.quick_placeholder_win")
                         } else {
-                            "Быстрое правило: domain, process:firefox, geoip:ru, port:443"
+                            i18n::tr("routing.quick_placeholder")
                         },
                         &self.quick_rule_input,
                     )
@@ -3145,7 +3165,7 @@ impl AnimeShieldApp {
                     .padding(Padding::from([7, 10]))
                     .style(theme::input_style(7.0))
                     .width(Length::Fill),
-                    button(text("Добавить").size(self.fs_body()))
+                    button(text(i18n::tr("common.add")).size(self.fs_body()))
                         .padding(Padding::from([7, 14]))
                         .style(theme::accent_btn_style(BLUE, 7.0))
                         .on_press(Message::SubmitQuickRule),
@@ -3163,16 +3183,16 @@ impl AnimeShieldApp {
 
         column![
             row![
-                outlined_title("Маршруты Xray", self.fs_title(), FG),
+                outlined_title(i18n::tr("routing.title"), self.fs_title(), FG),
                 Space::new().width(Length::Fill),
                 GlassPanel::new(
                     container(
                         row![
-                            button(text("+ Конструктор").size(self.fs_body()))
+                            button(text(i18n::tr("routing.builder")).size(self.fs_body()))
                                 .padding(Padding::from([5, 11]))
                                 .style(theme::accent_btn_style(BLUE, 7.0))
                                 .on_press(Message::OpenRuleEditor(None)),
-                            button(text("Сброс").size(self.fs_body()))
+                            button(text(i18n::tr("common.reset")).size(self.fs_body()))
                                 .padding(Padding::from([5, 11]))
                                 .style(theme::subtle_btn_style(false, 7.0))
                                 .on_press(Message::ResetRules),
@@ -3218,18 +3238,18 @@ impl AnimeShieldApp {
     fn view_logs_pane(&self, _alpha: f32) -> Element<'_, Message> {
         column![
             row![
-                outlined_title("Логи", self.fs_title(), FG),
-                chip(format!("{} записей", self.logs.len()), FG_MUTED, self.fs_meta()),
+                outlined_title(i18n::tr("logs.title"), self.fs_title(), FG),
+                chip(format!("{} {}", self.logs.len(), i18n::tr("logs.entries")), FG_MUTED, self.fs_meta()),
                 Space::new().width(Length::Fill),
-                button(text("В конец").size(self.fs_body()))
+                button(text(i18n::tr("logs.to_end")).size(self.fs_body()))
                     .padding(Padding::from([5, 12]))
                     .style(theme::subtle_btn_style(self.logs_follow_end, 7.0))
                     .on_press(Message::ScrollLogsToEnd),
-                button(text("Копировать").size(self.fs_body()))
+                button(text(i18n::tr("common.copy")).size(self.fs_body()))
                     .padding(Padding::from([5, 12]))
                     .style(theme::accent_btn_style(BLUE, 7.0))
                     .on_press(Message::CopyLogs),
-                button(text("Очистить").size(self.fs_body()))
+                button(text(i18n::tr("common.clear")).size(self.fs_body()))
                     .padding(Padding::from([5, 12]))
                     .style(theme::subtle_btn_style(false, 7.0))
                     .on_press(Message::ClearLogs),
@@ -3264,20 +3284,43 @@ impl AnimeShieldApp {
     }
 
     fn view_settings_pane(&self, _alpha: f32) -> Element<'_, Message> {
+        let auto_label = i18n::tr("common.auto");
+        let avail = i18n::available_locales();
+        let mut lang_options = Vec::with_capacity(avail.len() + 1);
+        lang_options.push(auto_label.clone());
+        let mut selected_lang = auto_label.clone();
+        for l in avail {
+            let opt = format!("{} ({})", l.name, l.code);
+            if self.language.as_deref() == Some(l.code.as_str()) {
+                selected_lang = opt.clone();
+            }
+            lang_options.push(opt);
+        }
+
         let general = container(
             column![
-                text("Общие").font(BOLD).size(self.fs_section()).color(BLUE),
-                setting_toggle_s(self.fs_body(), "Автозапуск с системой", self.setting_autostart, Message::ToggleAutostart),
-                setting_toggle_s(self.fs_body(), "Запускать свёрнутым в трей", self.start_minimized, Message::ToggleStartMinimized),
-                setting_toggle_s(self.fs_body(), "Сворачивать в трей при закрытии", self.minimize_to_tray_on_close, Message::ToggleMinimizeToTray),
-                setting_toggle_s(self.fs_body(), "Запоминать подключение", self.remember_connection, Message::ToggleRememberConn),
-                setting_toggle_s(self.fs_body(), "Автопереподключение", self.auto_reconnect, Message::ToggleAutoReconnect),
-                setting_toggle_s(self.fs_body(), "Автопинг при запуске", self.auto_ping_on_start, Message::ToggleAutoPing),
-                setting_toggle_s(self.fs_body(), "Показывать эмодзи в именах", self.show_emojis, Message::ToggleShowEmojis),
-                setting_toggle_s(self.fs_body(), "Показывать подсказки (тултипы)", self.show_tooltips, Message::ToggleTooltips),
-                setting_toggle_s(self.fs_body(), "Скрывать IP (в т.ч. в логах)", self.hide_ips, Message::ToggleHideIps),
+                text(i18n::tr("settings.section_general")).font(BOLD).size(self.fs_section()).color(BLUE),
                 row![
-                    text("Пороги пинга (мс):").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.language")).size(self.fs_body()).color(FG_DIM),
+                    Space::new().width(Length::Fill),
+                    pick_list(lang_options, Some(selected_lang), Message::SelectLanguage)
+                        .padding(Padding::from([4, 10]))
+                        .text_size(self.fs_body())
+                        .style(theme::tn_pick_list_style)
+                        .menu_style(theme::tn_menu_style),
+                ]
+                .align_y(Alignment::Center),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.autostart"), self.setting_autostart, Message::ToggleAutostart),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.start_minimized"), self.start_minimized, Message::ToggleStartMinimized),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.minimize_to_tray"), self.minimize_to_tray_on_close, Message::ToggleMinimizeToTray),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.remember_conn"), self.remember_connection, Message::ToggleRememberConn),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.auto_reconnect"), self.auto_reconnect, Message::ToggleAutoReconnect),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.auto_ping"), self.auto_ping_on_start, Message::ToggleAutoPing),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.show_emojis"), self.show_emojis, Message::ToggleShowEmojis),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.show_tooltips"), self.show_tooltips, Message::ToggleTooltips),
+                setting_toggle_s(self.fs_body(), i18n::tr("settings.hide_ips"), self.hide_ips, Message::ToggleHideIps),
+                row![
+                    text(i18n::tr("settings.ping_thresholds")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     icons::icon(IconKind::Dot, 9.0, YELLOW),
                     text_input("40", &self.ping_yellow_input)
@@ -3308,23 +3351,23 @@ impl AnimeShieldApp {
 
         let core_card =
             column![
-                text("Ядро Xray и сеть").font(BOLD).size(self.fs_section()).color(CYAN),
+                text(i18n::tr("settings.section_core")).font(BOLD).size(self.fs_section()).color(CYAN),
                 row![
-                    text("Бинарник xray").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.xray_binary")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     text(
                         self.xray_custom_path
-                            .as_deref()
-                            .unwrap_or("встроенный")
+                            .clone()
+                            .unwrap_or_else(|| i18n::tr("common.built_in")),
                     )
                     .font(MONO)
                     .size(self.fs_meta())
                     .color(FG_MUTED),
-                    button(text("Выбрать").size(self.fs_meta()))
+                    button(text(i18n::tr("common.select")).size(self.fs_meta()))
                         .padding(Padding::from([4, 8]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::PickXrayBinary),
-                    button(text("Сброс").size(self.fs_meta()))
+                    button(text(i18n::tr("common.reset")).size(self.fs_meta()))
                         .padding(Padding::from([4, 8]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::ClearXrayBinary),
@@ -3332,7 +3375,7 @@ impl AnimeShieldApp {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 row![
-                    text("HTTP / SOCKS порты").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.ports_label")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     text_input("10809", &self.http_port_input)
                         .on_input(Message::HttpPortChanged)
@@ -3354,15 +3397,15 @@ impl AnimeShieldApp {
                 .align_y(Alignment::Center),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "Allow LAN (0.0.0.0)", self.allow_lan, |_| Message::ToggleAllowLan),
-                    "Разрешает подключаться к локальным портам SOCKS/HTTP другим устройствам в локальной сети.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.allow_lan"), self.allow_lan, |_| Message::ToggleAllowLan),
+                    i18n::tr("tip.allow_lan"),
                     self.fs_meta(),
                 ),
                 row![
                     tip(
                         self.show_tooltips,
-                        text("Log level / uTLS").size(self.fs_body()).color(FG_DIM),
-                        "Уровень подробности логов Xray и отпечаток TLS-клиента (uTLS fingerprint) для маскировки под браузер.",
+                        text(i18n::tr("settings.log_utls")).size(self.fs_body()).color(FG_DIM),
+                        i18n::tr("tip.log_utls"),
                         self.fs_meta(),
                     ),
                     Space::new().width(Length::Fill),
@@ -3378,7 +3421,7 @@ impl AnimeShieldApp {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 row![
-                    text("DNS серверы").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.dns_servers")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     text_input("1.1.1.1, 8.8.8.8", &self.dns_servers)
                         .on_input(Message::DnsChanged)
@@ -3392,8 +3435,8 @@ impl AnimeShieldApp {
                 row![
                     tip(
                         self.show_tooltips,
-                        text("TUN MTU / имя").size(self.fs_body()).color(FG_DIM),
-                        "Максимальный размер пакета (1280–9000) и имя виртуального сетевого интерфейса для TUN-режима.",
+                        text(i18n::tr("settings.tun_mtu_name")).size(self.fs_body()).color(FG_DIM),
+                        i18n::tr("tip.tun_mtu_name"),
                         self.fs_meta(),
                     ),
                     Space::new().width(Length::Fill),
@@ -3416,32 +3459,32 @@ impl AnimeShieldApp {
                 .align_y(Alignment::Center),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "FakeDNS (TUN)", self.setting_fakedns, |_| Message::ToggleFakedns),
-                    "Мгновенно выдаёт локальные фейковые IP (198.18.0.0/15), а реальный DNS резолвится на стороне сервера.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.fakedns"), self.setting_fakedns, |_| Message::ToggleFakedns),
+                    i18n::tr("tip.fakedns"),
                     self.fs_meta(),
                 ),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "IPv6 в TUN", self.setting_ipv6, |_| Message::ToggleIpv6),
-                    "Включает IPv6-маршрутизацию и FakeDNS-пул 2001:2::/48 в TUN. Выключите, если сеть плохо работает с IPv6.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.ipv6_tun"), self.setting_ipv6, |_| Message::ToggleIpv6),
+                    i18n::tr("tip.ipv6_tun"),
                     self.fs_meta(),
                 ),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "Отправлять HWID в подписку", self.send_hwid, |_| Message::ToggleSendHwid),
-                    "Передаёт анонимный хэш устройства (x-hwid) провайдерам подписок с привязкой к устройству.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.send_hwid"), self.send_hwid, |_| Message::ToggleSendHwid),
+                    i18n::tr("tip.send_hwid"),
                     self.fs_meta(),
                 ),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "Sniffing routeOnly", self.sniffing_route_only, |_| Message::ToggleSniffingRouteOnly),
-                    "Использовать найденный домен только для выбора маршрута, не подменяя адрес назначения в соединении.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.sniffing_route_only"), self.sniffing_route_only, |_| Message::ToggleSniffingRouteOnly),
+                    i18n::tr("tip.sniffing_route_only"),
                     self.fs_meta(),
                 ),
                 tip(
                     self.show_tooltips,
-                    setting_toggle_s(self.fs_body(), "Kill Switch", self.setting_kill_switch, |_| Message::ToggleKillSwitch),
-                    "Блокирует прямой выход в интернет при обрыве или режиме Final: DIRECT.",
+                    setting_toggle_s(self.fs_body(), i18n::tr("settings.kill_switch"), self.setting_kill_switch, |_| Message::ToggleKillSwitch),
+                    i18n::tr("tip.kill_switch"),
                     self.fs_meta(),
                 ),
             ]
@@ -3451,7 +3494,7 @@ impl AnimeShieldApp {
                 tip(
                     self.show_tooltips,
                     row![
-                        text(format!("Mux concurrency: {}", self.mux_concurrency)).size(self.fs_body()).color(FG_DIM),
+                        text(format!("{}: {}", i18n::tr("settings.mux_concurrency"), self.mux_concurrency)).size(self.fs_body()).color(FG_DIM),
                         Space::new().width(Length::Fill),
                         slider(1.0..=64.0, self.mux_concurrency as f32, Message::MuxConcurrencyChanged)
                             .on_release(Message::MuxConcurrencyRelease)
@@ -3459,7 +3502,7 @@ impl AnimeShieldApp {
                             .style(theme::tn_slider_style),
                     ]
                     .align_y(Alignment::Center),
-                    "Максимум параллельных потоков внутри одного мультиплексированного соединения (1–64).",
+                    i18n::tr("tip.mux_concurrency"),
                     self.fs_meta(),
                 ),
             )
@@ -3473,13 +3516,13 @@ impl AnimeShieldApp {
 
         let appearance = container(
             column![
-                text("Фон и стекло").font(BOLD).size(self.fs_section()).color(PURPLE),
+                text(i18n::tr("settings.section_appearance")).font(BOLD).size(self.fs_section()).color(PURPLE),
                 row![
                     container(
                         text(
                             self.bg_name
-                                .as_deref()
-                                .unwrap_or("фон не выбран")
+                                .clone()
+                                .unwrap_or_else(|| i18n::tr("settings.bg_none"))
                         )
                         .font(MONO)
                         .size(self.fs_meta())
@@ -3488,7 +3531,7 @@ impl AnimeShieldApp {
                     )
                     .width(Length::Fill)
                     .clip(true),
-                    button(text("Выбрать файл").size(self.fs_meta()))
+                    button(text(i18n::tr("common.pick_file")).size(self.fs_meta()))
                         .padding(Padding::from([4, 10]))
                         .style(theme::accent_btn_style(BLUE, 6.0))
                         .on_press(Message::PickBackground),
@@ -3496,7 +3539,7 @@ impl AnimeShieldApp {
                         .padding(Padding::from([4, 10]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::ToggleFitMode),
-                    button(text("Сброс").size(self.fs_meta()))
+                    button(text(i18n::tr("common.reset")).size(self.fs_meta()))
                         .padding(Padding::from([4, 10]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::ResetBackground),
@@ -3504,35 +3547,35 @@ impl AnimeShieldApp {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 slider_row_s(self.fs_body(), 
-                    format!("Прозрачность: {:.0}%", self.panel_alpha_pct),
+                    format!("{}: {:.0}%", i18n::tr("settings.opacity"), self.panel_alpha_pct),
                     15.0..=95.0,
                     self.panel_alpha_pct,
                     Message::PanelAlphaChanged,
                     Some(Message::PanelAlphaRelease),
                 ),
                 slider_row_s(self.fs_body(), 
-                    format!("Блюр: {:.0} px", self.panel_blur_px),
+                    format!("{}: {:.0} px", i18n::tr("settings.blur"), self.panel_blur_px),
                     0.0..=40.0,
                     self.panel_blur_px,
                     Message::PanelBlurChanged,
                     Some(Message::PanelBlurRelease),
                 ),
                 slider_row_s(self.fs_body(), 
-                    format!("Затемнение: {:.0}%", self.bg_dim_pct),
+                    format!("{}: {:.0}%", i18n::tr("settings.dim"), self.bg_dim_pct),
                     0.0..=80.0,
                     self.bg_dim_pct,
                     Message::BgDimChanged,
                     Some(Message::BgDimRelease),
                 ),
                 slider_row_s(self.fs_body(), 
-                    format!("Скругление: {:.0} px", self.corner_radius),
+                    format!("{}: {:.0} px", i18n::tr("settings.radius"), self.corner_radius),
                     0.0..=24.0,
                     self.corner_radius,
                     Message::CornerRadiusChanged,
                     Some(Message::CornerRadiusRelease),
                 ),
                 row![
-                    text("Масштаб интерфейса").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.ui_scale")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     pick_list(
                         SCALE_OPTIONS,
@@ -3543,7 +3586,7 @@ impl AnimeShieldApp {
                     .text_size(self.fs_body())
                     .style(theme::tn_pick_list_style)
                     .menu_style(theme::tn_menu_style),
-                    button(text("Применить").size(self.fs_body()))
+                    button(text(i18n::tr("settings.apply")).size(self.fs_body()))
                         .padding(Padding::from([5, 12]))
                         .style(theme::accent_btn_style(
                             if (self.pending_ui_scale_pct as f32 - self.ui_scale_pct).abs() > 0.5 {
@@ -3567,7 +3610,7 @@ impl AnimeShieldApp {
         let tab_bar = GlassPanel::new(
             container(
                 row![
-                    button(text("Общие").font(BOLD).size(self.fs_body()))
+                    button(text(i18n::tr("settings.tab_general")).font(BOLD).size(self.fs_body()))
                         .padding(Padding::from([5, 12]))
                         .style(theme::nav_btn_style(
                             self.settings_tab == SettingsTab::General,
@@ -3575,7 +3618,7 @@ impl AnimeShieldApp {
                         ))
                         .on_press(Message::SelectSettingsTab(SettingsTab::General)),
                     button(
-                        text(format!("Темы ({})", themes::THEMES.len()))
+                        text(format!("{} ({})", i18n::tr("settings.tab_themes"), themes::THEMES.len()))
                             .font(BOLD)
                             .size(self.fs_body())
                     )
@@ -3610,16 +3653,16 @@ impl AnimeShieldApp {
         let orb_card = container(
             column![
                 row![
-                    text("Кнопка подключения").font(BOLD).size(self.fs_section()).color(CYAN),
+                    text(i18n::tr("settings.section_orb")).font(BOLD).size(self.fs_section()).color(CYAN),
                     Space::new().width(Length::Fill),
                     button(
-                        text(if self.orb_locked { "Закреплена" } else { "Закрепить" })
+                        text(if self.orb_locked { i18n::tr("settings.orb_locked") } else { i18n::tr("settings.orb_lock") })
                             .size(self.fs_meta()),
                     )
                     .padding(Padding::from([4, 10]))
                     .style(theme::subtle_btn_style(self.orb_locked, 6.0))
                     .on_press(Message::ToggleOrbLock),
-                    button(text("Сбросить").size(self.fs_meta()))
+                    button(text(i18n::tr("common.reset")).size(self.fs_meta()))
                         .padding(Padding::from([4, 10]))
                         .style(theme::subtle_btn_style(false, 6.0))
                         .on_press(Message::ResetOrbStyle),
@@ -3627,7 +3670,7 @@ impl AnimeShieldApp {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 row![
-                    text("Форма").size(self.fs_body()).color(FG_DIM),
+                    text(i18n::tr("settings.orb_shape")).size(self.fs_body()).color(FG_DIM),
                     Space::new().width(Length::Fill),
                     orb_shapes_row,
                 ]
@@ -3635,7 +3678,7 @@ impl AnimeShieldApp {
                 .align_y(Alignment::Center),
                 slider_row_s(
                     self.fs_body(),
-                    format!("Размер: {:.0} px", self.orb_size),
+                    format!("{}: {:.0} px", i18n::tr("settings.orb_size"), self.orb_size),
                     72.0..=180.0,
                     self.orb_size,
                     Message::OrbSizeChanged,
@@ -3643,7 +3686,7 @@ impl AnimeShieldApp {
                 ),
                 slider_row_s(
                     self.fs_body(),
-                    format!("Позиция X: {:.0}%", self.orb_offset_x * 100.0),
+                    format!("{}: {:.0}%", i18n::tr("settings.orb_pos_x"), self.orb_offset_x * 100.0),
                     -1.0..=1.0,
                     self.orb_offset_x,
                     Message::OrbOffsetXChanged,
@@ -3651,16 +3694,16 @@ impl AnimeShieldApp {
                 ),
                 slider_row_s(
                     self.fs_body(),
-                    format!("Позиция Y: {:.0}%", self.orb_offset_y * 100.0),
+                    format!("{}: {:.0}%", i18n::tr("settings.orb_pos_y"), self.orb_offset_y * 100.0),
                     -1.0..=1.0,
                     self.orb_offset_y,
                     Message::OrbOffsetYChanged,
                     Some(Message::OrbOffsetRelease),
                 ),
                 text(if self.orb_locked {
-                    "Подсказка: позиция кнопки закреплена — её нельзя случайно сдвинуть мышкой."
+                    i18n::tr("settings.orb_hint_locked")
                 } else {
-                    "Подсказка: кнопку подключения можно также перетаскивать мышкой прямо на вкладке «Туннель»."
+                    i18n::tr("settings.orb_hint")
                 })
                 .size(self.fs_meta())
                 .color(FG_MUTED),
@@ -3673,12 +3716,12 @@ impl AnimeShieldApp {
 
         let mut subs_col = column![
             row![
-                text(format!("Подписки ({})", self.subscriptions.len()))
+                text(format!("{} ({})", i18n::tr("settings.section_subs"), self.subscriptions.len()))
                     .font(BOLD)
                     .size(self.fs_section())
                     .color(GREEN),
                 Space::new().width(Length::Fill),
-                button(text("+ Добавить").size(self.fs_meta()))
+                button(text(format!("+ {}", i18n::tr("common.add"))).size(self.fs_meta()))
                     .padding(Padding::from([4, 10]))
                     .style(theme::accent_btn_style(BLUE, 6.0))
                     .on_press(Message::OpenImportModal),
@@ -3744,7 +3787,7 @@ impl AnimeShieldApp {
 
         column![
             row![
-                outlined_title("Настройки", self.fs_title(), FG),
+                outlined_title(i18n::tr("settings.title"), self.fs_title(), FG),
                 tab_bar,
                 Space::new().width(Length::Fill),
             ]
@@ -3781,17 +3824,18 @@ impl AnimeShieldApp {
 
         let header = row![
             column![
-                text("Заготовленные темы").font(BOLD).size(self.fs_section()).color(PURPLE),
-                text(format!(
-                    "Выберите одну из {} тем — обои сразу применятся с эффектом стекла.",
-                    themes::THEMES.len()
+                text(i18n::tr("themes.title")).font(BOLD).size(self.fs_section()).color(PURPLE),
+                text(i18n::tr_owned_fmt(
+                    "themes.subtitle",
+                    "{n}",
+                    &themes::THEMES.len().to_string(),
                 ))
                 .size(self.fs_meta())
                 .color(FG_MUTED),
             ]
             .spacing(2),
             Space::new().width(Length::Fill),
-            button(text("Сбросить фон").size(self.fs_meta()))
+            button(text(i18n::tr("themes.reset_bg")).size(self.fs_meta()))
                 .padding(Padding::from([5, 10]))
                 .style(theme::subtle_btn_style(false, 6.0))
                 .on_press(Message::ResetBackground),
@@ -3827,9 +3871,9 @@ impl AnimeShieldApp {
                     };
 
                     let status_label: Element<'_, Message> = if is_active {
-                        text("Активна").font(BOLD).size(self.fs_meta()).color(GREEN).into()
+                        text(i18n::tr("themes.active")).font(BOLD).size(self.fs_meta()).color(GREEN).into()
                     } else {
-                        text("Выбрать").size(self.fs_meta()).color(FG_MUTED).into()
+                        text(i18n::tr("themes.choose")).size(self.fs_meta()).color(FG_MUTED).into()
                     };
 
                     let card_content = column![
@@ -3877,7 +3921,7 @@ impl AnimeShieldApp {
     fn view_modal(&self, _alpha: f32) -> Element<'_, Message> {
         let mut footer = row![
             Space::new().width(Length::Fill),
-            button(text("Закрыть").size(self.fs_body()))
+            button(text(i18n::tr("common.close")).size(self.fs_body()))
                 .padding(Padding::from([6, 14]))
                 .style(theme::subtle_btn_style(false, 7.0))
                 .on_press(Message::CloseModal),
@@ -3886,7 +3930,7 @@ impl AnimeShieldApp {
 
         if self.modal_mode == ModalMode::Import {
             footer = footer.push(
-                button(text(if self.sub_loading { "Загрузка..." } else { "Импортировать" }).size(self.fs_body()))
+                button(text(if self.sub_loading { i18n::tr("common.loading") } else { i18n::tr("common.import") }).size(self.fs_body()))
                     .padding(Padding::from([6, 14]))
                     .style(theme::accent_btn_style(BLUE, 7.0))
                     .on_press(Message::SubmitImport),
@@ -3947,7 +3991,7 @@ impl AnimeShieldApp {
 
         let mut fields = column![
             row![
-                text_input("Название правила", &self.rule_draft.title)
+                text_input(&i18n::tr("routing.rule_name"), &self.rule_draft.title)
                     .on_input(Message::RuleTitleChanged)
                     .size(self.fs_body())
                     .padding(Padding::from([6, 9]))
@@ -3959,13 +4003,13 @@ impl AnimeShieldApp {
                     .on_press(Message::RuleCycleAction),
             ]
             .spacing(8),
-            labeled_input_s(self.fs_meta(), self.fs_body(), "Домены", "geosite:youtube, *.moe", &self.rule_draft.domains, Message::RuleDomainsChanged),
-            labeled_input_s(self.fs_meta(), self.fs_body(), "IP / CIDR", "geoip:ru, 192.168.0.0/16", &self.rule_draft.ips, Message::RuleIpsChanged),
+            labeled_input_s(self.fs_meta(), self.fs_body(), i18n::tr("routing.domains"), "geosite:youtube, *.moe", &self.rule_draft.domains, Message::RuleDomainsChanged),
+            labeled_input_s(self.fs_meta(), self.fs_body(), i18n::tr("routing.ips"), "geoip:ru, 192.168.0.0/16", &self.rule_draft.ips, Message::RuleIpsChanged),
             column![
                 row![
-                    text("Процессы (AppID)").size(self.fs_meta()).color(FG_MUTED),
+                    text(i18n::tr("routing.processes")).size(self.fs_meta()).color(FG_MUTED),
                     Space::new().width(Length::Fill),
-                    button(text(if self.proc_picker_open { "Скрыть список" } else { "Выбрать процесс" }).size(self.fs_meta()))
+                    button(text(if self.proc_picker_open { i18n::tr("routing.hide_list") } else { i18n::tr("routing.pick_process") }).size(self.fs_meta()))
                         .padding(Padding::from([3, 8]))
                         .style(theme::subtle_btn_style(self.proc_picker_open, 5.0))
                         .on_press(Message::ToggleProcPicker),
@@ -4003,7 +4047,7 @@ impl AnimeShieldApp {
             fields = fields.push(
                 container(
                     column![
-                        text_input("Поиск процесса...", &self.proc_search)
+                        text_input(&i18n::tr("routing.search_process"), &self.proc_search)
                             .on_input(Message::ProcSearchChanged)
                             .size(self.fs_meta())
                             .padding(Padding::from([4, 8]))
@@ -4022,14 +4066,14 @@ impl AnimeShieldApp {
         fields = fields
             .push(
                 row![
-                    labeled_input_s(self.fs_meta(), self.fs_body(), "Порты", "443, 8000-9000", &self.rule_draft.ports, Message::RulePortsChanged),
-                    labeled_input_s(self.fs_meta(), self.fs_body(), "Сеть", "tcp, udp", &self.rule_draft.network, Message::RuleNetworkChanged),
+                    labeled_input_s(self.fs_meta(), self.fs_body(), i18n::tr("routing.ports"), "443, 8000-9000", &self.rule_draft.ports, Message::RulePortsChanged),
+                    labeled_input_s(self.fs_meta(), self.fs_body(), i18n::tr("routing.network"), "tcp, udp", &self.rule_draft.network, Message::RuleNetworkChanged),
                 ]
                 .spacing(8),
             )
             .push(
                 row![
-                    labeled_input_s(self.fs_meta(), self.fs_body(), "Протоколы", "http, tls, bittorrent", &self.rule_draft.protocols, Message::RuleProtocolsChanged),
+                    labeled_input_s(self.fs_meta(), self.fs_body(), i18n::tr("routing.protocols"), "http, tls, bittorrent", &self.rule_draft.protocols, Message::RuleProtocolsChanged),
                     labeled_input_s(self.fs_meta(), self.fs_body(), "Inbound tag", "tun-in, socks-in", &self.rule_draft.inbound_tag, Message::RuleInboundChanged),
                 ]
                 .spacing(8),
@@ -4299,11 +4343,12 @@ impl iced::advanced::text::Highlighter for LogHighlighter {
     }
 }
 
-fn outlined_title<'a>(label: &'a str, size: f32, color: iced::Color) -> Element<'a, Message> {
+fn outlined_title<'a>(label: impl Into<String>, size: f32, color: iced::Color) -> Element<'a, Message> {
+    let label = label.into();
     let outline = iced::Color::from_rgba(0.0, 0.0, 0.0, 0.82);
     let drop = iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45);
     let layer = |left: f32, top: f32, col: iced::Color| {
-        container(text(label).font(BOLD).size(size).color(col)).padding(Padding {
+        container(text(label.clone()).font(BOLD).size(size).color(col)).padding(Padding {
             top,
             right: (2.0 - left).max(0.0),
             bottom: (2.5 - top).max(0.0),
@@ -4342,12 +4387,12 @@ fn mode_btn_s<'a>(size: f32, label: &'a str, active: bool, msg: Message) -> Elem
 
 fn setting_toggle_s<'a>(
     size: f32,
-    label: &'a str,
+    label: impl Into<String>,
     val: bool,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
     row![
-        text(label).size(size).color(FG_DIM),
+        text(label.into()).size(size).color(FG_DIM),
         Space::new().width(Length::Fill),
         toggler(val)
             .on_toggle(on_toggle)
@@ -4379,13 +4424,13 @@ fn slider_row_s<'a>(
 fn labeled_input_s<'a>(
     meta_size: f32,
     body_size: f32,
-    label: &'a str,
+    label: impl Into<String>,
     placeholder: &'a str,
     value: &'a str,
     on_input: fn(String) -> Message,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(meta_size).color(FG_MUTED),
+        text(label.into()).size(meta_size).color(FG_MUTED),
         text_input(placeholder, value)
             .on_input(on_input)
             .size(body_size)

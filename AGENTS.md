@@ -23,10 +23,12 @@ Key architectural pattern: **headless daemon + on-demand GUI**.
 ├── assets/
 │   ├── core/            # Embedded via include_bytes! (xray / xray.exe, wintun.dll on Windows, geoip.dat, geosite.dat)
 │   ├── fonts/           # Subsetted CaskaydiaCoveNerdFont-{Regular,Bold}.ttf (no PUA icon glyphs)
+│   ├── locales/         # Built-in JSON localizations (en.json, ru.json) embedded via include_str!
 │   └── themes/          # 27 built-in JPEG wallpaper themes + thumbs/ (320x180)
 └── src/
     ├── main.rs          # Entry point: glibc allocator tuning, headless daemon vs --gui dispatch, window settings & iced::application
     ├── app.rs           # AnimeShieldApp: Elm-style boot/update/view/subscription, panes, modals, worker threads, wallpaper decoding
+    ├── i18n.rs          # JSON localization loader (built-in en/ru + ~/.config/animeshield/locales/*.json) & system locale detection
     ├── glass.rs         # Custom iced Widget (GlassPanel) rendering clipped blurred wallpaper slice + translucent card/glow
     ├── marquee.rs       # Custom iced Widget (MarqueeText) for smooth horizontal scrolling of long node names/protocols
 ├── tooltip.rs       # Custom iced Widget (StillTooltip) showing tooltips after 1.3s of cursor stillness
@@ -53,7 +55,7 @@ cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
 
-- Existing unit tests cover `xray` (link/subscription parsing, Hysteria2, FakeDNS & `Global` preset config generation, `/proc/net/route` & direct DNS packet parsing, SHA-256, emoji sanitization), `storage` (XDG `PersistedState` & `BgCache` roundtrip, autostart desktop entry), `crypto` (AES-256-GCM roundtrip & plaintext passthrough), `themes` (27 unique presets & valid JPEG checks), and `icon` (RGBA icon rendering).
+- Existing unit tests cover `xray` (link/subscription parsing, Hysteria2, FakeDNS & `Global` preset config generation, `/proc/net/route` & direct DNS packet parsing, SHA-256, emoji sanitization), `storage` (XDG `PersistedState` & `BgCache` roundtrip, autostart desktop entry), `crypto` (AES-256-GCM roundtrip & plaintext passthrough), `i18n` (matching `en.json`/`ru.json` keys & POSIX lang tag parsing), `themes` (27 unique presets & valid JPEG checks), and `icon` (RGBA icon rendering).
 - Keep `cargo test` and `cargo clippy --all-targets -- -D warnings` passing with zero warnings after every change.
 
 ## Versioning & Packaging

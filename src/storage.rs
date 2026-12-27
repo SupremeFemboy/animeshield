@@ -134,6 +134,7 @@ pub struct PersistedState {
     pub show_hidden_nodes: bool,
     pub show_emojis: bool,
     pub show_tooltips: bool,
+    pub language: Option<String>,
     pub hide_ips: bool,
     pub setting_fakedns: bool,
     pub setting_ipv6: bool,
@@ -195,6 +196,7 @@ impl Default for PersistedState {
             show_hidden_nodes: false,
             show_emojis: true,
             show_tooltips: true,
+            language: None,
             hide_ips: false,
             setting_fakedns: true,
             setting_ipv6: true,
@@ -790,6 +792,11 @@ pub fn save_state(state: &PersistedState) {
         .as_deref()
         .unwrap_or("")
         .replace(['\n', '\r'], " ");
+    let language = state
+        .language
+        .as_deref()
+        .unwrap_or("auto")
+        .replace(['\n', '\r'], "");
     let hidden_ids = state
         .hidden_node_ids
         .iter()
@@ -828,6 +835,7 @@ pub fn save_state(state: &PersistedState) {
          show_hidden_nodes={}\n\
          show_emojis={}\n\
          show_tooltips={}\n\
+         language={language}\n\
          hide_ips={}\n\
          setting_fakedns={}\n\
          setting_ipv6={}\n\
@@ -1095,6 +1103,13 @@ pub fn load_state() -> PersistedState {
                     state.show_tooltips = b;
                 }
             }
+            "language" => {
+                state.language = if v.is_empty() || v == "auto" {
+                    None
+                } else {
+                    Some(v.to_ascii_lowercase())
+                };
+            }
             "hide_ips" => {
                 if let Ok(b) = v.parse::<bool>() {
                     state.hide_ips = b;
@@ -1300,6 +1315,7 @@ mod tests {
             show_hidden_nodes: true,
             show_emojis: false,
             show_tooltips: false,
+            language: Some("en".into()),
             hide_ips: true,
             setting_fakedns: true,
             setting_ipv6: false,
@@ -1364,6 +1380,7 @@ mod tests {
         assert!(loaded.show_hidden_nodes);
         assert!(!loaded.show_emojis);
         assert!(!loaded.show_tooltips);
+        assert_eq!(loaded.language.as_deref(), Some("en"));
         assert!(loaded.hide_ips);
         assert!(!loaded.setting_ipv6);
         assert!(loaded.send_hwid);

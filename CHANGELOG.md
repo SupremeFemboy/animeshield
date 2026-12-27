@@ -14,6 +14,7 @@ All notable changes to AnimeShield are documented in this file.
 - **Direct DNS resolution for `direct_domains` (`xray.rs`):** Tag the `direct_domains` DNS server entry as `dns-direct` and route `inboundTag: ["dns-direct"]` to `direct`, so direct domains resolve even when the proxy server is slow or unreachable.
 
 ### Added
+- **JSON localization system (`i18n.rs`, `assets/locales/{en,ru}.json`, `app.rs`, `storage.rs`, `tooltip.rs`):** Added built-in English (`en.json`) and Russian (`ru.json`) localizations with automatic system language detection (`LC_ALL` → `LC_MESSAGES` → `LANG`), a live language selector in **Settings → General** (`language` in `settings.cfg`, defaults to `auto`), and easy extensibility via custom `~/.config/animeshield/locales/*.json` files.
 - **Delayed hover tooltips (`tooltip.rs`, `app.rs`, `storage.rs`, `theme.rs`):** Added a custom `StillTooltip` widget that appears after **1.3 s of cursor stillness** (resetting on movement/click/scroll) for non-obvious parameters (`TUN`/`System Proxy`/`Manual`, `Sniffing`, `AdBlock`, `Mux`, `DNS`, `Final`, `Allow LAN`, `Log level / uTLS`, `TUN MTU / имя`, `FakeDNS`, `IPv6`, `HWID`, `Sniffing routeOnly`, `Kill Switch`, `Mux concurrency`, and hide node card). Added a **`Показывать подсказки (тултипы)`** toggle in **Settings → Общие** (`show_tooltips` in `settings.cfg`).
 
 ### Changed
