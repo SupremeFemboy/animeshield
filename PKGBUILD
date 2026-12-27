@@ -25,7 +25,7 @@ optdepends=(
     'noto-fonts: Recommended UI sans-serif font'
     'noto-fonts-emoji: Full-color emoji support in node names'
     'ttf-jetbrains-mono: Recommended monospace font'
-    'python: Optional strict JSON sanitization for privileged TUN helper'
+    'jq: Lightweight JSON sanitization for privileged TUN helper (fallback: python3)'
 )
 options=(!debug !lto)
 source=()

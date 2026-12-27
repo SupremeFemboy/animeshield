@@ -107,7 +107,7 @@ jobs:
           Priority: optional
           Homepage: https://github.com/SupremeFemboy/animeshield
           Depends: libc6, libdbus-1-3, libgl1, libx11-6, libxcursor1, libxi6, libxkbcommon0, libwayland-client0, hicolor-icon-theme
-          Recommends: policykit-1 | polkitd, xdg-desktop-portal
+          Recommends: policykit-1 | polkitd, xdg-desktop-portal, jq
           Description: Tokyo Night frosted-glass Xray-core VPN/proxy client
            Native desktop Xray-core VPN/proxy client with persistent tray daemon,
            embedded Xray-core, Throne/NekoRay-style routing rules, and 27 built-in themes.
@@ -129,7 +129,7 @@ jobs:
           License:        GPL-3.0-only
           URL:            https://github.com/SupremeFemboy/animeshield
           Requires:       dbus-libs, hicolor-icon-theme, libglvnd-glx, libX11, libXcursor, libXi, libxkbcommon, libwayland-client
-          Recommends:     polkit, xdg-desktop-portal
+          Recommends:     polkit, xdg-desktop-portal, jq
           AutoReqProv:    no
 
           %description
