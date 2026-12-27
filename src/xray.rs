@@ -323,7 +323,7 @@ pub struct XrayProcess {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const TUN_LIB_DIR: &str = "/usr/local/lib/animeshield";
 #[cfg_attr(not(unix), allow(dead_code))]
-pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v6";
+pub const TUN_HELPER_MARKER: &str = "# animeshield-tun-helper-v7";
 
 #[cfg(unix)]
 fn current_username() -> String {
@@ -589,7 +589,7 @@ trap cleanup_install EXIT
 
 cat > "$HELPER_TMP" <<'HDR'
 #!/bin/sh
-# animeshield-tun-helper-v6
+# animeshield-tun-helper-v7
 set -eu
 umask 077
 HDR
@@ -599,15 +599,54 @@ SRC_CFG="$DATA_DIR/config.json"
 
 TMP_DIR=$(mktemp -d /run/animeshield-cfg.XXXXXX 2>/dev/null || mktemp -d /tmp/animeshield-cfg.XXXXXX)
 TMP_CFG="$TMP_DIR/config.json"
+TUN_FILE="$TMP_DIR/tun_name"
+XPID=""
+WPID=""
+
+cleanup_tun_iface() {
+    if [ -f "$TUN_FILE" ] && command -v ip >/dev/null 2>&1; then
+        IFACE=$(cat "$TUN_FILE" 2>/dev/null || true)
+        case "$IFACE" in
+            ""|*[!A-Za-z0-9_.-]*) ;;
+            *)
+                if ip link show dev "$IFACE" >/dev/null 2>&1; then
+                    ip route del 0.0.0.0/1 dev "$IFACE" 2>/dev/null || true
+                    ip route del 128.0.0.0/1 dev "$IFACE" 2>/dev/null || true
+                    ip -6 route del ::/1 dev "$IFACE" 2>/dev/null || true
+                    ip -6 route del 8000::/1 dev "$IFACE" 2>/dev/null || true
+                    ip link set dev "$IFACE" down 2>/dev/null || true
+                    ip link del dev "$IFACE" 2>/dev/null || true
+                fi
+                ;;
+        esac
+    fi
+}
+
 cleanup() {
+    if [ -n "$XPID" ] && kill -0 "$XPID" 2>/dev/null; then
+        kill -TERM "$XPID" 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 15 ]; do
+            kill -0 "$XPID" 2>/dev/null || break
+            sleep 0.1
+            i=$((i + 1))
+        done
+        if kill -0 "$XPID" 2>/dev/null; then
+            kill -KILL "$XPID" 2>/dev/null || true
+        fi
+    fi
+    if [ -n "$WPID" ]; then
+        kill "$WPID" 2>/dev/null || true
+    fi
+    cleanup_tun_iface
     rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT INT TERM HUP
 
 if command -v python3 >/dev/null 2>&1; then
-    python3 - "$SRC_CFG" "$TMP_CFG" <<'PYEOF'
+    python3 - "$SRC_CFG" "$TMP_CFG" "$TUN_FILE" <<'PYEOF'
 import json, os, re, stat, sys
-src, dst = sys.argv[1], sys.argv[2]
+src, dst, tun_file = sys.argv[1], sys.argv[2], sys.argv[3]
 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
 fd = os.open(src, flags)
 try:
@@ -640,6 +679,7 @@ if isinstance(log, dict):
         log["loglevel"] = "warning"
 allowed_in = {"tun", "socks", "http"}
 tun_name_re = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+tun_name = ""
 for ib in cfg.get("inbounds", []):
     if not isinstance(ib, dict) or ib.get("protocol") not in allowed_in:
         sys.exit("disallowed inbound protocol")
@@ -652,6 +692,8 @@ for ib in cfg.get("inbounds", []):
             tname = st_in.get("name")
             if tname is not None and (not isinstance(tname, str) or not tun_name_re.match(tname)):
                 sys.exit("invalid TUN interface name")
+            if isinstance(tname, str):
+                tun_name = tname
 allowed_out = {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "freedom", "blackhole", "dns"}
 for ob in cfg.get("outbounds", []):
     if not isinstance(ob, dict) or ob.get("protocol") not in allowed_out:
@@ -665,6 +707,12 @@ try:
     os.write(out_fd, json.dumps(cfg).encode("utf-8"))
 finally:
     os.close(out_fd)
+if tun_name:
+    tf_fd = os.open(tun_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(tf_fd, tun_name.encode("utf-8"))
+    finally:
+        os.close(tf_fd)
 PYEOF
 elif command -v jq >/dev/null 2>&1; then
     if [ -L "$SRC_CFG" ] || [ ! -f "$SRC_CFG" ]; then
@@ -687,18 +735,27 @@ elif command -v jq >/dev/null 2>&1; then
         and .
     ' "$TMP_CFG") || { echo "animeshield-tun: config validation failed" >&2; exit 1; }
     printf '%s\n' "$SAN" > "$TMP_CFG"
+    TUN_NAME=$(jq -r '[.inbounds[]? | select(.protocol == "tun") | .settings.name // empty][0] // empty' "$TMP_CFG" 2>/dev/null || true)
+    if [ -n "$TUN_NAME" ]; then
+        printf '%s' "$TUN_NAME" > "$TUN_FILE"
+    fi
 else
     echo "animeshield-tun: python3 or jq is required for secure config validation" >&2
     exit 1
 fi
 
 exec 3<&0
-XRAY_LOCATION_ASSET="$LIB_DIR" GOMEMLIMIT=48MiB GOGC=50 "$LIB_DIR/xray" run -format json -c "$TMP_CFG" &
+XRAY_LOCATION_ASSET="$LIB_DIR" GOMEMLIMIT=48MiB GOGC=50 "$LIB_DIR/xray" run -format json -c "$TMP_CFG" </dev/null 3<&- &
 XPID=$!
 (
     read _line <&3 >/dev/null 2>&1 || true
     kill -TERM "$XPID" 2>/dev/null || true
-    sleep 0.6
+    i=0
+    while [ "$i" -lt 15 ]; do
+        kill -0 "$XPID" 2>/dev/null || exit 0
+        sleep 0.1
+        i=$((i + 1))
+    done
     if kill -0 "$XPID" 2>/dev/null; then
         kill -KILL "$XPID" 2>/dev/null || true
     fi
@@ -706,7 +763,7 @@ XPID=$!
 WPID=$!
 wait "$XPID"
 RC=$?
-kill "$WPID" 2>/dev/null || true
+XPID=""
 exit "$RC"
 HELPEOF
 chmod 0755 "$HELPER_TMP"
@@ -913,7 +970,7 @@ exit 1
         if self.is_pkexec {
             // pkexec is setuid-root, so unprivileged kill() fails with EPERM.
             // Rely on the dropped stdin_pipe (EOF) to let the root wrapper terminate xray cleanly.
-            for _ in 0..60 {
+            for _ in 0..100 {
                 if let Ok(Some(_)) = self.child.try_wait() {
                     return;
                 }
