@@ -18,6 +18,14 @@ All notable changes to AnimeShield are documented in this file.
 - **Delayed hover tooltips (`tooltip.rs`, `app.rs`, `storage.rs`, `theme.rs`):** Added a custom `StillTooltip` widget that appears after **1.3 s of cursor stillness** (resetting on movement/click/scroll) for non-obvious parameters (`TUN`/`System Proxy`/`Manual`, `Sniffing`, `AdBlock`, `Mux`, `DNS`, `Final`, `Allow LAN`, `Log level / uTLS`, `TUN MTU / имя`, `FakeDNS`, `IPv6`, `HWID`, `Sniffing routeOnly`, `Kill Switch`, `Mux concurrency`, and hide node card). Added a **`Показывать подсказки (тултипы)`** toggle in **Settings → Общие** (`show_tooltips` in `settings.cfg`).
 
 ### Changed
+- **Performance & footprint optimizations (`i18n.rs`, `marquee.rs`, `tooltip.rs`, `app.rs`, `Cargo.toml`):**
+  - Made `i18n::tr()` lock-free and zero-allocation by returning `&'static str` from pre-merged locale maps behind an `AtomicPtr` (eliminates 100+ `RwLock::read()` + `String::clone()` calls per frame).
+  - Cached the shaped `Paragraph` in `MarqueeText` state and used `fill_paragraph` instead of cloning strings and re-shaping text twice per frame.
+  - Filtered `has_long_visible_node()` by the active `selected_group` so long nodes in other groups do not trigger the 30 FPS `MarqueeTick` timer.
+  - Built `StillTooltip` popup widget trees lazily only when open (zero `container`/`text` allocation on idle frames).
+  - Raised idle daemon polling interval from `500 ms` to `1000 ms` (keeping `80 ms` while connecting).
+  - Avoided a redundant `to_rgba8()` copy in `decode_to_bg_cache()` for images already decoded as `RgbaImage`.
+  - Trimmed `image` crate codecs to `png`, `jpeg`, and `webp`, and enabled `lto = "fat"` for release builds.
 - **Transparent group selector (`theme.rs`):** Switched `tn_pick_list_style` (`«Все группы»`) background to `Color::TRANSPARENT` so the frosted sidebar panel itself shows through.
 - **Auto-reconnect limit (`daemon.rs`):** Reduced maximum automatic reconnection attempts from `5` to `2` (stopping after 2 failed attempts instead of retrying 5 times).
 - **Lock connect button position (`app.rs`, `storage.rs`):** Added a `Закрепить` / `Закреплена` toggle button in **Settings → Кнопка подключения** (persisted as `orb_locked` in `settings.cfg`) that prevents accidental drag-repositioning when holding the connect button.

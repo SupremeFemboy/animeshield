@@ -7,7 +7,7 @@ edition = "2024"
 
 [dependencies]
 iced = { version = "0.14.0", default-features = false, features = ["wgpu", "crisp", "web-colors", "advanced-shaping", "image-without-codecs", "canvas", "smol", "wayland", "x11", "advanced"] }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 fast_image_resize = "5"
 rfd = "0.18.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -43,6 +43,6 @@ opt-level = 2
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"

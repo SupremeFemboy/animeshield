@@ -24,6 +24,7 @@ struct MarqueeState {
     cached_content: String,
     cached_size_bits: u32,
     cached_font: Font,
+    paragraph: Option<<iced::Renderer as text::Renderer>::Paragraph>,
     text_width: f32,
     text_height: f32,
 }
@@ -84,6 +85,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
         if state.cached_content != self.content
             || state.cached_size_bits != size_bits
             || state.cached_font != self.font
+            || state.paragraph.is_none()
         {
             let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(self.make_text());
             let min_b = p.min_bounds();
@@ -91,7 +93,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             state.cached_size_bits = size_bits;
             state.cached_font = self.font;
             state.text_width = min_b.width;
-            state.text_height = min_b.height.max(self.line_height.to_absolute(Pixels(self.size)).0);
+            state.text_height = min_b
+                .height
+                .max(self.line_height.to_absolute(Pixels(self.size)).0);
+            state.paragraph = Some(p);
         }
 
         let max_w = limits.max().width;
@@ -119,25 +124,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             return;
         };
         let state = tree.state.downcast_ref::<MarqueeState>();
+        let Some(paragraph) = state.paragraph.as_ref() else {
+            return;
+        };
         let overflow = state.text_width - bounds.width;
         let center_y = bounds.y + bounds.height * 0.5;
 
-        let make_owned = || Text {
-            content: self.content.clone(),
-            bounds: Size::new(f32::INFINITY, bounds.height),
-            size: Pixels(self.size),
-            line_height: self.line_height,
-            font: self.font,
-            align_x: Alignment::Left,
-            align_y: Vertical::Center,
-            shaping: Shaping::Advanced,
-            wrapping: Wrapping::None,
-        };
-
         if overflow <= 1.0 {
-            text::Renderer::fill_text(
+            text::Renderer::fill_paragraph(
                 renderer,
-                make_owned(),
+                paragraph,
                 Point::new(bounds.x, center_y),
                 self.color,
                 clip,
@@ -155,17 +151,17 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for MarqueeText {
             (t - PAUSE_SECS) * SPEED_PX_PER_SEC
         };
 
-        text::Renderer::fill_text(
+        text::Renderer::fill_paragraph(
             renderer,
-            make_owned(),
+            paragraph,
             Point::new(bounds.x - offset, center_y),
             self.color,
             clip,
         );
         if bounds.x - offset + loop_dist < bounds.x + bounds.width {
-            text::Renderer::fill_text(
+            text::Renderer::fill_paragraph(
                 renderer,
-                make_owned(),
+                paragraph,
                 Point::new(bounds.x - offset + loop_dist, center_y),
                 self.color,
                 clip,

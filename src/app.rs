@@ -578,7 +578,7 @@ impl AnimeShieldApp {
         let interval = if self.conn_state == ConnectionState::Connecting {
             Duration::from_millis(80)
         } else {
-            Duration::from_millis(500)
+            Duration::from_millis(1000)
         };
         let timer = iced::time::every(interval).map(|_| Message::Tick);
         let events = event::listen_with(|evt, _status, _id| match evt {
@@ -620,7 +620,13 @@ impl AnimeShieldApp {
         if self.sidebar_collapsed {
             return false;
         }
+        let group_filter = self.selected_group.as_deref();
         self.nodes.iter().any(|n| {
+            if let Some(g) = group_filter
+                && n.group != g
+            {
+                return false;
+            }
             if n.name.chars().count() <= 14 && n.proto.chars().count() <= 16 {
                 return false;
             }
@@ -1565,7 +1571,7 @@ impl AnimeShieldApp {
                 self.persist_visual_only();
             }
             Message::SelectLanguage(label) => {
-                let auto_label = i18n::tr("common.auto");
+                let auto_label = i18n::tr("common.auto").to_string();
                 let code = if label == auto_label {
                     None
                 } else {
@@ -1971,9 +1977,8 @@ impl AnimeShieldApp {
                             .add_filter(
                                 "Изображения",
                                 &[
-                                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif",
-                                    "ico", "jfif", "PNG", "JPG", "JPEG", "WEBP", "BMP", "GIF",
-                                    "TIFF", "TIF", "ICO", "JFIF",
+                                    "png", "jpg", "jpeg", "webp", "jfif", "PNG", "JPG", "JPEG",
+                                    "WEBP", "JFIF",
                                 ],
                             )
                             .add_filter("Все файлы", &["*"])
@@ -2713,7 +2718,7 @@ impl AnimeShieldApp {
             let traffic_text = match (self.used_gb, self.total_gb) {
                 (Some(u), Some(t)) if t > 0.0 => format!("{u:.1} / {t:.1} GB"),
                 (Some(u), _) => format!("{u:.1} GB / ∞"),
-                _ => i18n::tr("sidebar.subscription"),
+                _ => i18n::tr("sidebar.subscription").to_string(),
             };
             let foot = row![
                 column![
@@ -3152,7 +3157,7 @@ impl AnimeShieldApp {
             container(
                 row![
                     text_input(
-                        &if cfg!(target_os = "windows") {
+                        if cfg!(target_os = "windows") {
                             i18n::tr("routing.quick_placeholder_win")
                         } else {
                             i18n::tr("routing.quick_placeholder")
@@ -3284,7 +3289,7 @@ impl AnimeShieldApp {
     }
 
     fn view_settings_pane(&self, _alpha: f32) -> Element<'_, Message> {
-        let auto_label = i18n::tr("common.auto");
+        let auto_label = i18n::tr("common.auto").to_string();
         let avail = i18n::available_locales();
         let mut lang_options = Vec::with_capacity(avail.len() + 1);
         lang_options.push(auto_label.clone());
@@ -3357,8 +3362,8 @@ impl AnimeShieldApp {
                     Space::new().width(Length::Fill),
                     text(
                         self.xray_custom_path
-                            .clone()
-                            .unwrap_or_else(|| i18n::tr("common.built_in")),
+                            .as_deref()
+                            .unwrap_or(i18n::tr("common.built_in")),
                     )
                     .font(MONO)
                     .size(self.fs_meta())
@@ -3521,8 +3526,8 @@ impl AnimeShieldApp {
                     container(
                         text(
                             self.bg_name
-                                .clone()
-                                .unwrap_or_else(|| i18n::tr("settings.bg_none"))
+                                .as_deref()
+                                .unwrap_or(i18n::tr("settings.bg_none"))
                         )
                         .font(MONO)
                         .size(self.fs_meta())
@@ -3991,7 +3996,7 @@ impl AnimeShieldApp {
 
         let mut fields = column![
             row![
-                text_input(&i18n::tr("routing.rule_name"), &self.rule_draft.title)
+                text_input(i18n::tr("routing.rule_name"), &self.rule_draft.title)
                     .on_input(Message::RuleTitleChanged)
                     .size(self.fs_body())
                     .padding(Padding::from([6, 9]))
@@ -4047,7 +4052,7 @@ impl AnimeShieldApp {
             fields = fields.push(
                 container(
                     column![
-                        text_input(&i18n::tr("routing.search_process"), &self.proc_search)
+                        text_input(i18n::tr("routing.search_process"), &self.proc_search)
                             .on_input(Message::ProcSearchChanged)
                             .size(self.fs_meta())
                             .padding(Padding::from([4, 8]))
@@ -4547,7 +4552,10 @@ fn resize_rgba_fast(
 
 fn decode_to_bg_cache(bytes: &[u8], blur_px: f32, max_dim: u32) -> Result<BgCache, String> {
     let img = image::load_from_memory(bytes).map_err(|e| format!("Ошибка декодирования: {e}"))?;
-    let raw = img.to_rgba8();
+    let raw = match img {
+        image::DynamicImage::ImageRgba8(buf) => buf,
+        other => other.into_rgba8(),
+    };
     let (raw_w, raw_h) = raw.dimensions();
     let (sharp_w, sharp_h, sharp_rgba) = resize_rgba_fast(raw.as_raw(), raw_w, raw_h, max_dim);
     drop(raw);

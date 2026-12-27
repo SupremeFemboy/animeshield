@@ -16,22 +16,21 @@ const STILL_MOVE_SQ: f32 = 4.0; // 2 px jitter tolerance
 
 /// Wraps `content` with a tooltip that appears only after 1.3s of cursor stillness.
 /// Returns `content` unchanged when `enabled` is false.
+/// Builds the popup widget tree lazily only when the tooltip is actually open.
 pub fn tip<'a, M: 'a>(
     enabled: bool,
     content: impl Into<Element<'a, M>>,
-    label: impl Into<String>,
+    label: &'static str,
     font_size: f32,
 ) -> Element<'a, M> {
     if !enabled {
         return content.into();
     }
-    let popup = container(text(label.into()).size(font_size).color(FG))
-        .padding(Padding::from([6, 10]))
-        .max_width(300.0)
-        .style(theme::tooltip_style);
     Element::new(StillTooltip {
         content: content.into(),
-        tooltip: popup.into(),
+        label,
+        font_size,
+        tooltip: None,
         delay: TOOLTIP_DELAY,
         gap: 6.0,
     })
@@ -39,7 +38,9 @@ pub fn tip<'a, M: 'a>(
 
 struct StillTooltip<'a, M> {
     content: Element<'a, M>,
-    tooltip: Element<'a, M>,
+    label: &'static str,
+    font_size: f32,
+    tooltip: Option<Element<'a, M>>,
     delay: Duration,
     gap: f32,
 }
@@ -57,16 +58,20 @@ enum TipState {
     },
 }
 
-impl<'a, M> Widget<M, Theme, iced::Renderer> for StillTooltip<'a, M> {
+impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for StillTooltip<'a, M> {
     fn children(&self) -> Vec<widget::Tree> {
-        vec![
-            widget::Tree::new(&self.content),
-            widget::Tree::new(&self.tooltip),
-        ]
+        vec![widget::Tree::new(&self.content), widget::Tree::empty()]
     }
 
     fn diff(&self, tree: &mut widget::Tree) {
-        tree.diff_children(&[self.content.as_widget(), self.tooltip.as_widget()]);
+        if let Some(tip) = self.tooltip.as_ref() {
+            tree.diff_children(&[self.content.as_widget(), tip.as_widget()]);
+        } else {
+            tree.diff_children(&[self.content.as_widget()]);
+            if tree.children.len() < 2 {
+                tree.children.push(widget::Tree::empty());
+            }
+        }
     }
 
     fn state(&self) -> widget::tree::State {
@@ -242,12 +247,20 @@ impl<'a, M> Widget<M, Theme, iced::Renderer> for StillTooltip<'a, M> {
         let TipState::Open { pos } = *state else {
             return None;
         };
+        let popup = self.tooltip.get_or_insert_with(|| {
+            container(text(self.label).size(self.font_size).color(FG))
+                .padding(Padding::from([6, 10]))
+                .max_width(300.0)
+                .style(theme::tooltip_style)
+                .into()
+        });
+        tip_tree[0].diff(popup.as_widget());
         let bounds = layout.bounds();
         Some(overlay::Element::new(Box::new(TipOverlay {
             position: Point::new(bounds.x + translation.x, bounds.y + translation.y),
             target_size: bounds.size(),
             cursor_pos: Point::new(pos.x + translation.x, pos.y + translation.y),
-            content: &mut self.tooltip,
+            content: popup,
             tree: &mut tip_tree[0],
             gap: self.gap,
             viewport: *viewport,

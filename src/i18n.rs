@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 use crate::storage;
@@ -13,13 +14,19 @@ pub struct LocaleInfo {
     pub name: String,
 }
 
+type LocaleMap = HashMap<String, &'static str>;
+
 struct LocaleStore {
-    locales: HashMap<String, HashMap<String, String>>,
+    locales: HashMap<String, &'static LocaleMap>,
     order: Vec<LocaleInfo>,
     active_code: String,
 }
 
-fn parse_locale_json(raw: &str) -> Option<(String, HashMap<String, String>)> {
+fn leak_str(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn parse_locale_json(raw: &str) -> Option<(String, LocaleMap)> {
     let val: serde_json::Value = serde_json::from_str(raw).ok()?;
     let obj = val.as_object()?;
     let mut map = HashMap::with_capacity(obj.len());
@@ -29,15 +36,36 @@ fn parse_locale_json(raw: &str) -> Option<(String, HashMap<String, String>)> {
             if k == "_name" {
                 name = s.trim().to_string();
             } else {
-                map.insert(k.clone(), s.to_string());
+                map.insert(k.clone(), leak_str(s.to_string()));
             }
         }
     }
     Some((name, map))
 }
 
+fn build_merged_map(
+    raw_map: LocaleMap,
+    fallback_en: Option<&LocaleMap>,
+    fallback_ru: Option<&LocaleMap>,
+) -> &'static LocaleMap {
+    let mut merged = raw_map;
+    if let Some(en) = fallback_en {
+        for (k, &v) in en {
+            merged.entry(k.clone()).or_insert(v);
+        }
+    }
+    if let Some(ru) = fallback_ru {
+        for (k, &v) in ru {
+            merged.entry(k.clone()).or_insert(v);
+        }
+    }
+    Box::leak(Box::new(merged))
+}
+
+static ACTIVE_MAP: AtomicPtr<LocaleMap> = AtomicPtr::new(std::ptr::null_mut());
+
 fn load_store() -> LocaleStore {
-    let mut locales = HashMap::new();
+    let mut raw_locales: HashMap<String, LocaleMap> = HashMap::new();
     let mut order = Vec::new();
 
     for (code, raw) in [("en", BUILTIN_EN), ("ru", BUILTIN_RU)] {
@@ -51,7 +79,7 @@ fn load_store() -> LocaleStore {
                 code: code.to_string(),
                 name: display,
             });
-            locales.insert(code.to_string(), map);
+            raw_locales.insert(code.to_string(), map);
         }
     }
 
@@ -90,9 +118,20 @@ fn load_store() -> LocaleStore {
                         name: display,
                     });
                 }
-                locales.insert(code, map);
+                raw_locales.insert(code, map);
             }
         }
+    }
+
+    // Merge fallback keys (en -> ru) once at startup so every lookup in tr() is a single
+    // lock-free, allocation-free HashMap lookup returning &'static str.
+    let en_clone = raw_locales.get("en").cloned();
+    let ru_clone = raw_locales.get("ru").cloned();
+    let mut locales: HashMap<String, &'static LocaleMap> =
+        HashMap::with_capacity(raw_locales.len());
+    for (code, map) in raw_locales {
+        let merged = build_merged_map(map, en_clone.as_ref(), ru_clone.as_ref());
+        locales.insert(code, merged);
     }
 
     let detected = detect_system_locale();
@@ -101,6 +140,10 @@ fn load_store() -> LocaleStore {
     } else {
         "en".to_string()
     };
+
+    if let Some(&ptr) = locales.get(&active_code) {
+        ACTIVE_MAP.store(ptr as *const LocaleMap as *mut LocaleMap, Ordering::Release);
+    }
 
     LocaleStore {
         locales,
@@ -112,6 +155,26 @@ fn load_store() -> LocaleStore {
 fn store() -> &'static RwLock<LocaleStore> {
     static STORE: OnceLock<RwLock<LocaleStore>> = OnceLock::new();
     STORE.get_or_init(|| RwLock::new(load_store()))
+}
+
+fn ensure_active_map() -> &'static LocaleMap {
+    let ptr = ACTIVE_MAP.load(Ordering::Acquire);
+    if !ptr.is_null() {
+        // Safety: ACTIVE_MAP only ever points to a &'static LocaleMap leaked once in load_store().
+        return unsafe { &*ptr };
+    }
+    let guard = store().read().unwrap_or_else(|e| e.into_inner());
+    let ptr = ACTIVE_MAP.load(Ordering::Acquire);
+    if !ptr.is_null() {
+        return unsafe { &*ptr };
+    }
+    guard
+        .locales
+        .get(&guard.active_code)
+        .or_else(|| guard.locales.get("en"))
+        .or_else(|| guard.locales.get("ru"))
+        .copied()
+        .expect("at least one built-in locale must exist")
 }
 
 fn parse_lang_tag(raw: &str) -> Option<String> {
@@ -148,7 +211,10 @@ pub fn init(saved_lang: Option<&str>) {
 
 pub fn set_language(saved_lang: Option<&str>) {
     let mut guard = store().write().unwrap_or_else(|e| e.into_inner());
-    let target = match saved_lang.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+    let target = match saved_lang
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+    {
         Some(code) => code.to_ascii_lowercase(),
         None => detect_system_locale(),
     };
@@ -156,6 +222,9 @@ pub fn set_language(saved_lang: Option<&str>) {
         guard.active_code = target;
     } else {
         guard.active_code = "en".to_string();
+    }
+    if let Some(&ptr) = guard.locales.get(&guard.active_code) {
+        ACTIVE_MAP.store(ptr as *const LocaleMap as *mut LocaleMap, Ordering::Release);
     }
 }
 
@@ -167,27 +236,13 @@ pub fn available_locales() -> Vec<LocaleInfo> {
         .clone()
 }
 
-pub fn tr(key: &str) -> String {
-    let guard = store().read().unwrap_or_else(|e| e.into_inner());
-    if let Some(map) = guard.locales.get(&guard.active_code)
-        && let Some(v) = map.get(key)
-    {
-        return v.clone();
-    }
-    if let Some(map) = guard.locales.get("en")
-        && let Some(v) = map.get(key)
-    {
-        return v.clone();
-    }
-    if let Some(map) = guard.locales.get("ru")
-        && let Some(v) = map.get(key)
-    {
-        return v.clone();
-    }
-    key.to_string()
+/// Lock-free, zero-allocation localization lookup returning a `&'static str`.
+#[inline]
+pub fn tr(key: &'static str) -> &'static str {
+    ensure_active_map().get(key).copied().unwrap_or(key)
 }
 
-pub fn tr_owned_fmt(key: &str, placeholder: &str, val: &str) -> String {
+pub fn tr_owned_fmt(key: &'static str, placeholder: &str, val: &str) -> String {
     tr(key).replace(placeholder, val)
 }
 
@@ -206,8 +261,14 @@ mod tests {
         let ru_keys: HashSet<&String> = ru_map.keys().collect();
         let missing_in_ru: Vec<_> = en_keys.difference(&ru_keys).collect();
         let missing_in_en: Vec<_> = ru_keys.difference(&en_keys).collect();
-        assert!(missing_in_ru.is_empty(), "Missing in ru.json: {missing_in_ru:?}");
-        assert!(missing_in_en.is_empty(), "Missing in en.json: {missing_in_en:?}");
+        assert!(
+            missing_in_ru.is_empty(),
+            "Missing in ru.json: {missing_in_ru:?}"
+        );
+        assert!(
+            missing_in_en.is_empty(),
+            "Missing in en.json: {missing_in_en:?}"
+        );
     }
 
     #[test]
