@@ -5,6 +5,7 @@ All notable changes to AnimeShield are documented in this file.
 ## [1.0.5] - 2026-12-27
 
 ### Fixed
+- **Marquee vertical alignment (`marquee.rs`):** Pass top-left coordinates (`top_y`) and `Vertical::Top` to `fill_paragraph` so node names and protocols are no longer clipped vertically.
 - **Xray 26.12.22 Multiplex migration (`xray.rs`, `model.rs`):** Replaced ignored legacy `out["mux"]` with `settings.multiplex` for `VLESS` (without XTLS `flow`) and `VMess` outbounds, verified with `xray run -test`.
 - **FakeDNS with `Sniffing` off & local inbounds (`xray.rs`):** Keep `tun-in` FakeDNS `destOverride` enabled whenever `fakedns` is active (even if protocol sniffing is turned off), and also enable `fakedns` `destOverride` on `socks-in` and `http-in` during TUN mode so local proxy clients resolve FakeDNS addresses properly.
 - **TUN teardown & orphan route cleanup (`xray.rs`, helper `v8`):** Save validated TUN interface name in `$TMP_DIR/tun_name`, delete leftover `0.0.0.0/1`, `128.0.0.0/1`, `::/1`, `8000::/1` routes and the TUN interface in `cleanup()` on `EXIT`/`INT`/`TERM`/`HUP`, close inherited `fd 0`/`fd 3` for the child `xray` process, increase graceful `SIGTERM` wait to `1.5s` (`2.5s` EOF wait in `XrayProcess::stop()`), and send `SIGTERM` instead of `SIGKILL` on double-signal shutdown.
@@ -15,7 +16,7 @@ All notable changes to AnimeShield are documented in this file.
 
 ### Added
 - **JSON localization system (`i18n.rs`, `assets/locales/{en,ru}.json`, `app.rs`, `storage.rs`, `tooltip.rs`):** Added built-in English (`en.json`) and Russian (`ru.json`) localizations with automatic system language detection (`LC_ALL` → `LC_MESSAGES` → `LANG`), a live language selector in **Settings → General** (`language` in `settings.cfg`, defaults to `auto`), and easy extensibility via custom `~/.config/animeshield/locales/*.json` files.
-- **Delayed hover tooltips (`tooltip.rs`, `app.rs`, `storage.rs`, `theme.rs`):** Added a custom `StillTooltip` widget that appears after **1.3 s of cursor stillness** (resetting on movement/click/scroll) for non-obvious parameters (`TUN`/`System Proxy`/`Manual`, `Sniffing`, `AdBlock`, `Mux`, `DNS`, `Final`, `Allow LAN`, `Log level / uTLS`, `TUN MTU / имя`, `FakeDNS`, `IPv6`, `HWID`, `Sniffing routeOnly`, `Kill Switch`, `Mux concurrency`, and hide node card). Added a **`Показывать подсказки (тултипы)`** toggle in **Settings → Общие** (`show_tooltips` in `settings.cfg`).
+- **Delayed hover tooltips (`tooltip.rs`, `app.rs`, `storage.rs`, `theme.rs`):** Added a custom `StillTooltip` widget that appears after **1.3 s of cursor stillness** (resetting on movement/click/scroll) for non-obvious parameters (`TUN`/`System Proxy`/`Manual`, `Sniffing`, `AdBlock`, `Mux`, `DNS`, `Final`, `Allow LAN`, `Log level / uTLS`, `TUN MTU / name`, `FakeDNS`, `IPv6`, `HWID`, `Sniffing routeOnly`, `Kill Switch`, `Mux concurrency`, and hide node card). Added a **`Show hover tooltips`** toggle in **Settings → General** (`show_tooltips` in `settings.cfg`).
 
 ### Changed
 - **Performance & footprint optimizations (`i18n.rs`, `marquee.rs`, `tooltip.rs`, `app.rs`, `Cargo.toml`):**
@@ -26,9 +27,9 @@ All notable changes to AnimeShield are documented in this file.
   - Raised idle daemon polling interval from `500 ms` to `1000 ms` (keeping `80 ms` while connecting).
   - Avoided a redundant `to_rgba8()` copy in `decode_to_bg_cache()` for images already decoded as `RgbaImage`.
   - Trimmed `image` crate codecs to `png`, `jpeg`, and `webp`, and enabled `lto = "fat"` for release builds.
-- **Transparent group selector (`theme.rs`):** Switched `tn_pick_list_style` (`«Все группы»`) background to `Color::TRANSPARENT` so the frosted sidebar panel itself shows through.
+- **Transparent group selector (`theme.rs`):** Switched `tn_pick_list_style` (`All groups`) background to `Color::TRANSPARENT` so the frosted sidebar panel itself shows through.
 - **Auto-reconnect limit (`daemon.rs`):** Reduced maximum automatic reconnection attempts from `5` to `2` (stopping after 2 failed attempts instead of retrying 5 times).
-- **Lock connect button position (`app.rs`, `storage.rs`):** Added a `Закрепить` / `Закреплена` toggle button in **Settings → Кнопка подключения** (persisted as `orb_locked` in `settings.cfg`) that prevents accidental drag-repositioning when holding the connect button.
+- **Lock connect button position (`app.rs`, `storage.rs`):** Added a `Lock` / `Locked` toggle button in **Settings → Connect Button** (persisted as `orb_locked` in `settings.cfg`) that prevents accidental drag-repositioning when holding the connect button.
 - **Prefer `jq` over `python3` in TUN helper (`xray.rs`, `PKGBUILD`, `.github/workflows/build.yml`):** Check `jq` first for faster, lighter JSON validation (with `python3` as fallback); updated `PKGBUILD` `optdepends` and `.deb`/`.rpm` `Recommends` to list `jq`.
 - **Hide unsupported toggles (`app.rs`, `model.rs`):** Added `Node::supports_mux()`; hide the `Mux` toggle and `Mux concurrency` slider when the selected outbound does not support `settings.multiplex`, and hide the `AdBlock` toggle when no enabled `category-ads-all` routing rule is present.
 
